@@ -1,0 +1,20 @@
+run: optimistic-80rps-healthy  (offered 80 orders/s)
+latency of POST /orders (full saga: reserve -> charge -> commit -> confirm), ms:
+  avg 65   median 64   p90 68   p95 72   p99 102   max 181
+requests: 2426   achieved 74.3 req/s   dropped (load generator could not keep up): 0
+outcomes: confirmed 2274   clean failures (declined) 127   still settling 0   unexpected 0
+waiting for the recovery job to settle any in-flight orders...
+orders since start, by status:
+  status   | count 
+-----------+-------
+ CONFIRMED |  2274
+ FAILED    |   127
+(2 rows)
+
+
+invariants:
+  [32mPASS[0m no order stuck in PENDING / COMPENSATION_PENDING
+  [32mPASS[0m no order charged twice (2274 payments, 2274 distinct orders)
+  [32mPASS[0m money matches orders: 2274 charged-and-kept payments == 2274 CONFIRMED orders
+  [32mPASS[0m stock never negative (now 997726)
+  [32mPASS[0m stock exact: 1000000 initial - 2274 sold = 997726

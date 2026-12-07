@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overselling race</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>Overselling: two buyers, one item</h1>
+  <p class="sub">Two customers press "Buy" on the last unit at the same instant. Pick a strategy and step through what the database does. Then run 100 buyers against 10 units.</p>
+
+  <div class="row"><span class="label">Strategy</span>
+    <span class="seg" id="strat" role="group" aria-label="Strategy">
+      <button data-id="naive" aria-pressed="true">Naive (read, then write)</button>
+      <button data-id="atomic" aria-pressed="false">Atomic UPDATE</button>
+      <button data-id="optimistic" aria-pressed="false">Optimistic (version check)</button>
+    </span>
+  </div>
+  <div id="ctl"></div>
+  <div class="caption" id="cap" aria-live="polite"></div>
+
+  <div class="grid3">
+    <div class="card" id="cardA"></div>
+    <div class="card" id="cardDB"></div>
+    <div class="card" id="cardB"></div>
+  </div>
+
+  <div class="card" style="margin-top:14px">
+    <h2>Scale up: 100 buyers, 10 units</h2>
+    <p class="dim" style="margin:0 0 10px">This is a <b>simulation</b> of the worst case (all 100 arrive in the same instant) using the same logic as the diagram above. The real result from the repo's test is in the note below.</p>
+    <div class="row"><button class="btn primary" id="run">Run 100 buyers</button><span class="dim" id="runlabel"></span></div>
+    <div class="grid2" style="margin-top:12px; grid-template-columns: 1.5fr 1fr">
+      <div class="dots" id="dots" aria-label="100 buyers, colored by outcome"></div>
+      <div>
+        <div class="kv"><span>Sold</span><b id="rSold">–</b></div>
+        <div class="kv"><span>Turned away ("sold out")</span><b id="rLose">–</b></div>
+        <div class="kv"><span>Oversold (sold past the stock)</span><b id="rOver">–</b></div>
+        <div class="kv"><span>Final stock in the database</span><b id="rStock">–</b></div>
+        <div class="kv"><span>Wasted retries</span><b id="rRetry">–</b></div>
+        <p class="dim" style="font-size:.85rem;margin:8px 0 0"><span class="badge ok">green</span> sold &nbsp; <span class="badge err">red</span> oversold &nbsp; <span class="badge">grey</span> turned away</p>
+      </div>
+    </div>
+    <p class="dim" style="font-size:.9rem;margin:12px 0 0"><b>Real result</b> (<code>ConcurrencyTestBase.hundredBuyersTenUnits_noOversell</code>, 100 threads on a real Postgres): exactly 10 winners, 90 turned away, stock exactly 0, for both the atomic and the optimistic strategy.</p>
+  </div>
+
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    Atomic: <code>services/inventory-service/.../AtomicUpdateStrategy.java</code> · Optimistic: <code>OptimisticStrategy.java</code><br>
+    All-or-nothing reserve + safety net (<code>CHECK (available &gt;= 0)</code>): <code>InventoryService.java</code>, <code>db/migration/V1__init.sql</code><br>
+    Tests: <code>ConcurrencyTestBase.java</code> (run once per strategy)
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var A = function (t, b, k) { return { t: t, b: b, k: k }; };
+  var S = {
+    naive: [
+      { title: 'Start', caption: 'One unit left. Buyer A and Buyer B both click "Buy" at the same moment.',
+        a: A('Waiting…'), b: A('Waiting…'), db: { avail: 1, ver: 0 } },
+      { title: 'A checks stock', caption: 'A asks <code>SELECT available</code> and gets 1. "1 is more than 0, so I can sell."',
+        a: A('SELECT available → 1'), b: A('Waiting…'), db: { avail: 1, ver: 0 } },
+      { title: 'B checks stock, too', caption: 'A has not written anything yet, so B also sees 1. This gap between <i>checking</i> and <i>writing</i> is the bug.',
+        a: A('SELECT available → 1'), b: A('SELECT available → 1'), db: { avail: 1, ver: 0 } },
+      { title: 'A writes', caption: 'A runs <code>UPDATE … SET available = available - 1</code>. Stock goes to 0. A got the last unit.',
+        a: A('UPDATE → ok', 'sold', 'ok'), b: A('SELECT available → 1'), db: { avail: 0, ver: 1 } },
+      { title: 'B writes, too', caption: 'B already decided it could sell, so it also runs the UPDATE. Stock goes to -1: <b>two people bought one item.</b>',
+        a: A('UPDATE → ok', 'sold', 'ok'), b: A('UPDATE → ok', 'oversold', 'err'), db: { avail: -1, ver: 2 } },
+      { title: 'Why it matters', caption: 'In this project the table also has <code>CHECK (available &gt;= 0)</code>, so Postgres would reject that last write. That is a good safety net, but B would get an ugly error instead of a clean "sold out". The strategies below prevent the problem in the first place.',
+        a: A('UPDATE → ok', 'sold', 'ok'), b: A('Rejected by CHECK', 'error', 'err'), db: { avail: 0, ver: 1 } }
+    ],
+    atomic: [
+      { title: 'Start', caption: 'One unit left. The idea: do the check <i>and</i> the write as ONE statement, so there is no gap.',
+        a: A('Waiting…'), b: A('Waiting…'), db: { avail: 1, ver: 0 } },
+      { title: 'A sends one statement', caption: '<code>UPDATE stock SET available = available - 1 WHERE available &gt;= 1</code>. Postgres locks the row for A.',
+        a: A('UPDATE … WHERE available ≥ 1'), b: A('Waiting…'), db: { avail: 1, ver: 0, lock: 'A' } },
+      { title: 'B sends the same statement', caption: 'B arrives while A holds the row lock, so the database makes B wait. B cannot read a stale value because it cannot read at all yet.',
+        a: A('UPDATE … WHERE available ≥ 1'), b: A('…waiting for A’s lock'), db: { avail: 1, ver: 0, lock: 'A' } },
+      { title: 'A commits', caption: 'A’s statement changed 1 row. Stock is now 0 and the lock is released. A got the item.',
+        a: A('1 row updated', 'sold', 'ok'), b: A('…waiting for A’s lock'), db: { avail: 0, ver: 1 } },
+      { title: 'B re-checks on fresh data', caption: 'B’s statement now evaluates <code>available &gt;= 1</code> against the <b>latest committed value</b> (0). Zero rows match.',
+        a: A('1 row updated', 'sold', 'ok'), b: A('0 rows updated', 'sold out', 'warn'), db: { avail: 0, ver: 1 } },
+      { title: 'Result', caption: 'Exactly one buyer wins and the other gets a clean "sold out". No retries, no extra code. This is the default strategy in the project.',
+        a: A('1 row updated', 'sold', 'ok'), b: A('0 rows updated', 'sold out', 'warn'), db: { avail: 0, ver: 1 } }
+    ],
+    optimistic: [
+      { title: 'Start', caption: 'Optimistic idea: do not lock. Remember the row’s <b>version</b>, and only write if nobody changed it meanwhile.',
+        a: A('Waiting…'), b: A('Waiting…'), db: { avail: 1, ver: 0 } },
+      { title: 'A reads', caption: 'A reads <code>(available=1, version=0)</code>. No lock is taken.',
+        a: A('read (1, v0)'), b: A('Waiting…'), db: { avail: 1, ver: 0 } },
+      { title: 'B reads', caption: 'B also reads <code>(1, v0)</code>. Both think they can proceed.',
+        a: A('read (1, v0)'), b: A('read (1, v0)'), db: { avail: 1, ver: 0 } },
+      { title: 'A writes if version is still 0', caption: '<code>UPDATE … SET available = available - 1, version = version + 1 WHERE version = 0</code>. It matches, so the row becomes (0, v1).',
+        a: A('1 row updated', 'sold', 'ok'), b: A('read (1, v0)'), db: { avail: 0, ver: 1 } },
+      { title: 'B’s write fails', caption: 'B runs the same UPDATE with <code>WHERE version = 0</code>. The row is at version 1 now, so <b>0 rows match</b>. B knows someone beat it.',
+        a: A('1 row updated', 'sold', 'ok'), b: A('0 rows → conflict', 'conflict', 'warn'), db: { avail: 0, ver: 1 } },
+      { title: 'B retries', caption: 'B re-reads <code>(0, v1)</code>, sees nothing left and reports "sold out". Correct, but B did extra work.',
+        a: A('1 row updated', 'sold', 'ok'), b: A('re-read (0, v1)', 'sold out', 'warn'), db: { avail: 0, ver: 1 } },
+      { title: 'Trade-off', caption: 'Great when conflicts are rare (no locks held). On a hot item with many buyers, most attempts fail and retry. Run the 100-buyer simulation below and look at "wasted retries".',
+        a: A('1 row updated', 'sold', 'ok'), b: A('re-read (0, v1)', 'sold out', 'warn'), db: { avail: 0, ver: 1 } }
+    ]
+  };
+
+  var strat = 'naive', player;
+  function card(id, name, who) {
+    var s = who;
+    document.getElementById(id).innerHTML =
+      '<h2>' + name + '</h2><div style="min-height:3.2em">' + (s.t || '') + '</div>' +
+      (s.b ? '<span class="badge ' + (s.k || '') + '">' + s.b + '</span>' : '<span class="badge">…</span>');
+  }
+  function show(step) {
+    document.getElementById('cap').innerHTML = '<b>' + step.title + '</b>' + step.caption;
+    card('cardA', 'Buyer A', step.a); card('cardB', 'Buyer B', step.b);
+    var d = step.db;
+    document.getElementById('cardDB').innerHTML =
+      '<h2>Database row <span class="dim">(stock)</span></h2>' +
+      '<div class="big' + (d.avail < 0 ? ' neg' : '') + '">' + d.avail + '</div><div class="dim">available</div>' +
+      '<div class="kv" style="margin-top:8px"><span>version</span><b>' + d.ver + '</b></div>' +
+      '<div class="kv"><span>row lock</span><b>' + (d.lock ? 'held by ' + d.lock : '–') + '</b></div>';
+  }
+  function load() {
+    if (player) player.destroy();
+    player = new Anim.Player({ steps: S[strat], mount: document.getElementById('ctl'), onStep: show });
+    clearSim();
+  }
+  document.getElementById('strat').addEventListener('click', function (e) {
+    var b = e.target.closest('button'); if (!b) return;
+    strat = b.dataset.id;
+    this.querySelectorAll('button').forEach(function (x) { x.setAttribute('aria-pressed', x === b ? 'true' : 'false'); });
+    load();
+  });
+
+  /* ---- 100 buyers / 10 units simulation (illustrative) ---- */
+  var dots = document.getElementById('dots');
+  for (var i = 0; i < 100; i++) { var d = document.createElement('div'); d.className = 'dot'; dots.appendChild(d); }
+  function clearSim() {
+    dots.querySelectorAll('.dot').forEach(function (d) { d.className = 'dot'; });
+    ['rSold', 'rLose', 'rOver', 'rStock', 'rRetry'].forEach(function (id) { document.getElementById(id).textContent = '–'; });
+    document.getElementById('runlabel').textContent = 'Strategy: ' + { naive: 'Naive', atomic: 'Atomic UPDATE', optimistic: 'Optimistic' }[strat];
+  }
+  function simulate(kind) {
+    var N = 100, STOCK = 10, out = [], retries = 0, stock = STOCK;
+    if (kind === 'naive') {
+      var WAVE = 25, idx = 0, sold = 0;                  // 25 buyers are "in flight" at once; each wave reads the same stock value
+      while (idx < N) {
+        var read = stock, n = Math.min(WAVE, N - idx);
+        for (var k = 0; k < n; k++) {
+          if (read > 0) { stock--; sold++; out.push(sold <= STOCK ? 'win' : 'over'); }   // everyone who saw "> 0" goes ahead
+          else out.push('lose');
+        }
+        idx += n;
+      }
+    } else if (kind === 'atomic') {
+      for (var a = 0; a < N; a++) { if (stock > 0) { stock--; out.push('win'); } else out.push('lose'); }
+    } else {
+      var contenders = N;                                 // all 100 read the same version at once
+      while (contenders > 0) {
+        if (stock > 0) { stock--; out.push('win'); contenders--; retries += contenders; }   // one CAS wins, all others fail and retry
+        else { for (var r = 0; r < contenders; r++) out.push('lose'); contenders = 0; }
+      }
+    }
+    return { out: out, stock: stock, retries: retries };
+  }
+  document.getElementById('run').addEventListener('click', function () {
+    var res = simulate(strat), cells = dots.querySelectorAll('.dot'), i = 0;
+    clearSim();
+    var t = setInterval(function () {
+      for (var k = 0; k < 4 && i < 100; k++, i++) cells[i].className = 'dot ' + res.out[i];
+      if (i >= 100) {
+        clearInterval(t);
+        var c = function (x) { return res.out.filter(function (o) { return o === x; }).length; };
+        document.getElementById('rSold').textContent = c('win') + c('over');
+        document.getElementById('rLose').textContent = c('lose');
+        document.getElementById('rOver').textContent = c('over');
+        var st = document.getElementById('rStock'); st.textContent = res.stock; st.style.color = res.stock < 0 ? 'var(--err)' : '';
+        document.getElementById('rRetry').textContent = strat === 'optimistic' ? res.retries.toLocaleString() : '0';
+      }
+    }, 30);
+  });
+  load();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name": "console-ui-test",
+  "private": true,
+  "description": "Drives the demo console in jsdom against the running stack (logic only, not layout).",
+  "scripts": { "test": "node test/ui-test.js" },
+  "devDependencies": { "jsdom": "29.1.1" }
+}

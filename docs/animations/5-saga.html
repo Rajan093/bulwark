@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Order saga</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>The order saga: succeed, or roll back</h1>
+  <p class="sub">Placing an order touches three things: stock, money and the order itself. They live in separate services with separate databases, so there is no single transaction to undo them. A saga does it with explicit steps and explicit undo steps. Pick a scenario and watch what is held, charged and released at each step.</p>
+  <div id="app"></div>
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    The saga and its compensation: <code>services/order-service/.../saga/SagaOrchestrator.java</code> · Crash and outage recovery: <code>RecoveryJob.java</code><br>
+    Retries and circuit breakers: <code>client/InventoryClient.java</code>, <code>PaymentClient.java</code>, <code>application.yml</code> (resilience4j)<br>
+    Tests: <code>OrderSagaIT.java</code> (every path below) · Real run including killing the Payment container: <code>scripts/e2e.sh</code>
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var C = 0, O = 1, INV = 2, PAY = 3, names = ['Client', 'Order Service', 'Inventory', 'Payment'];
+  var BADGE = { PENDING: '', CONFIRMED: 'ok', FAILED: 'err', COMPENSATION_PENDING: 'warn', CANCELLED: 'warn' };
+  // state: order status, stock available, units on hold, money charged (₹), and the saga log so far
+  function P(status, stock, hold, charged, log) {
+    return '<h2>Order <span class="badge ' + BADGE[status] + '">' + status.replace('_', ' ') + '</span></h2>' +
+      '<div class="kv"><span>Stock available</span><b>' + stock + '</b></div>' +
+      '<div class="kv"><span>Units on hold for this order</span><b>' + hold + '</b></div>' +
+      '<div class="kv"><span>Customer charged</span><b style="color:' + (charged ? 'var(--warn)' : 'inherit') + '">' + (charged ? '₹' + charged : '–') + '</b></div>' +
+      '<h2 style="margin-top:12px">Saga log</h2>' +
+      (log.length ? '<table>' + log.map(function (l, i) { return '<tr class="' + (i === log.length - 1 ? 'hi' : '') + '"><td>' + l + '</td></tr>'; }).join('') + '</table>' : '<span class="dim">empty</span>');
+  }
+  var L = { r: 'RESERVE_INVENTORY ✓', c: 'CHARGE_PAYMENT ✓', k: 'COMMIT_INVENTORY ✓', ok: 'CONFIRM_ORDER ✓' };
+
+  var happy = { label: 'Happy path', participants: names, steps: [
+    { from: C, to: O, text: 'POST /orders  1 × Wireless Mouse (₹799)', kind: 'req', title: 'Order created as PENDING', caption: 'The order row is saved first, as PENDING. From here on the saga drives everything.', panel: P('PENDING', 10, 0, 0, []) },
+    { from: O, to: INV, text: 'reserve 1 unit for this order', kind: 'req', title: 'Step 1: reserve stock', caption: 'Reserve means "hold it for me", not "sold". Other buyers can no longer take that unit.', panel: P('PENDING', 10, 0, 0, []) },
+    { from: INV, to: O, text: '200 reserved', kind: 'ok', title: 'Stock is held', caption: 'Available drops from 10 to 9 while this order decides.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: PAY, text: 'charge ₹799   key pay-<orderId>', kind: 'req', title: 'Step 2: charge the card', caption: 'The idempotency key is built from the order id, so any retry of this step is safe (see the payment animation).', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: PAY, to: O, text: '200 charged', kind: 'ok', title: 'Money is taken', caption: 'The customer has now been charged ₹799.', panel: P('PENDING', 9, 1, 799, [L.r, L.c]) },
+    { from: O, to: INV, text: 'commit the hold', kind: 'req', title: 'Step 3: make the hold permanent', caption: 'Now the stock is really sold. Until this point it could still be given back.', panel: P('PENDING', 9, 1, 799, [L.r, L.c]) },
+    { from: INV, to: O, text: '200 committed', kind: 'ok', title: 'Stock is sold', caption: 'The hold is now a permanent sale.', panel: P('PENDING', 9, 1, 799, [L.r, L.c, L.k]) },
+    { from: O, to: O, text: 'PENDING → CONFIRMED and the OrderConfirmed event row, in ONE database transaction', kind: 'note', title: 'Confirm', caption: 'The status change and the event for Kafka are saved together (the outbox pattern, next animation).', panel: P('CONFIRMED', 9, 1, 799, [L.r, L.c, L.k, L.ok]) },
+    { from: O, to: C, text: '201 CONFIRMED', kind: 'ok', title: 'Done', caption: '', panel: P('CONFIRMED', 9, 1, 799, [L.r, L.c, L.k, L.ok]) }
+  ] };
+
+  var oos = { label: 'Out of stock', participants: names, steps: [
+    { from: C, to: O, text: 'POST /orders  6 × Headphones (only 5 left)', kind: 'req', title: 'More than we have', caption: '', panel: P('PENDING', 5, 0, 0, []) },
+    { from: O, to: INV, text: 'reserve 6 units', kind: 'req', title: 'Step 1', caption: '', panel: P('PENDING', 5, 0, 0, []) },
+    { from: INV, to: O, text: '409 INSUFFICIENT_STOCK', kind: 'err', title: 'Rejected', caption: 'Reserve is all-or-nothing. A multi-item order cannot end up half reserved.', panel: P('PENDING', 5, 0, 0, ['RESERVE_INVENTORY ✗ out of stock']) },
+    { from: O, to: O, text: 'Nothing was reserved or charged, so there is nothing to undo', kind: 'note', title: 'Cheapest failure', caption: 'Payment is never even contacted. Failing early means no refund to issue.', panel: P('FAILED', 5, 0, 0, ['RESERVE_INVENTORY ✗ out of stock']) },
+    { from: O, to: C, text: '409 FAILED  OUT_OF_STOCK:p-5', kind: 'err', title: 'Clear answer', caption: 'The customer gets a precise reason, not a generic error.', panel: P('FAILED', 5, 0, 0, ['RESERVE_INVENTORY ✗ out of stock']) }
+  ] };
+
+  var declined = { label: 'Card declined', participants: names, steps: [
+    { from: O, to: INV, text: 'reserve 1 unit', kind: 'req', title: 'Step 1 succeeds', caption: 'Starting from a PENDING order.', panel: P('PENDING', 10, 0, 0, []) },
+    { from: INV, to: O, text: '200 reserved', kind: 'ok', title: 'Stock is held', caption: 'One unit is on hold.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: PAY, text: 'charge ₹799', kind: 'req', title: 'Step 2', caption: 'Ask the bank for the money.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: PAY, to: O, text: '402 CARD_DECLINED', kind: 'err', title: 'Step 2 fails', caption: 'The customer has the stock held but the payment failed. Roll back the earlier step.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ declined']) },
+    { from: O, to: O, text: 'A decline means NO money moved, so no refund is needed', kind: 'note', title: 'Do not undo what never happened', caption: 'Refunding money that was never taken would create an error of its own.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ declined']) },
+    { from: O, to: INV, text: 'release the hold (compensation)', kind: 'warn', title: 'Compensating action', caption: 'The undo for "reserve" is "release". Each forward step has a matching undo.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ declined']) },
+    { from: INV, to: O, text: '200 released', kind: 'ok', title: 'Stock is back', caption: 'The unit is available to other buyers again.', panel: P('PENDING', 10, 0, 0, [L.r, 'CHARGE_PAYMENT ✗ declined', 'RELEASE_INVENTORY ✓']) },
+    { from: O, to: C, text: '409 FAILED  PAYMENT_DECLINED', kind: 'err', title: 'Rolled back', caption: 'Stock is back on sale. The order is FAILED with a clear reason.', panel: P('FAILED', 10, 0, 0, [L.r, 'CHARGE_PAYMENT ✗ declined', 'RELEASE_INVENTORY ✓']) }
+  ] };
+
+  var down = { label: 'Bank down, rolled back', participants: names, steps: [
+    { from: O, to: INV, text: 'reserve → 200', kind: 'ok', title: 'Step 1 succeeds', caption: 'One unit is on hold.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: PAY, text: 'charge ₹799', kind: 'req', title: 'Step 2', caption: 'The payment service is up, but its bank connection is failing.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: PAY, to: O, text: '503 gateway error', kind: 'err', title: 'Transient failure', caption: 'A 5xx or a timeout is a "try again" signal, not a final answer.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: O, text: 'Retry up to 4 times with growing pauses (200ms, 400ms, 800ms)', kind: 'note', title: 'Retries with backoff', caption: 'Growing pauses stop us hammering a struggling service. Retrying is safe because the key is the same every time.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: O, text: 'Still failing. Give up on the charge.', kind: 'note', title: 'Out of patience', caption: 'Now the hard question: did any attempt actually charge the card? We cannot assume.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable']) },
+    { from: O, to: PAY, text: 'GET /payments/<orderId>  "was this charged?"', kind: 'req', title: 'Check before declaring failure', caption: 'The undo for "charge" is "refund, but only if a charge exists".', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable']) },
+    { from: PAY, to: O, text: '404 no payment exists', kind: 'ok', title: 'Safe', caption: 'No money moved, so no refund is needed.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed']) },
+    { from: O, to: INV, text: 'release the hold', kind: 'warn', title: 'Compensate', caption: '', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed']) },
+    { from: O, to: C, text: '409 FAILED  PAYMENT_UNAVAILABLE', kind: 'err', title: 'Clean rollback', caption: 'Stock is back, no money taken. This is the "bank down" check in the end-to-end script.', panel: P('FAILED', 10, 0, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed', 'RELEASE_INVENTORY ✓']) }
+  ] };
+
+  var killed = { label: 'Payment container killed', participants: names, steps: [
+    { from: O, to: INV, text: 'reserve → 200', kind: 'ok', title: 'Step 1 succeeds', caption: 'One unit on hold.', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: PAY, text: 'charge ₹799', kind: 'req', title: 'Step 2', caption: 'Imagine the Payment container has just been killed (the real chaos test does exactly this).', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: PAY, to: O, text: 'connection refused (4 attempts)', kind: 'err', title: 'Nobody home', caption: 'After four tries, the circuit breaker also starts failing calls instantly instead of waiting on a dead service.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable']) },
+    { from: O, to: PAY, text: 'GET /payments/<orderId>  "was this charged?"', kind: 'req', title: 'Try to check', caption: '', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable']) },
+    { from: PAY, to: O, text: 'connection refused', kind: 'err', title: 'Cannot even check', caption: 'Maybe the charge went through just before the crash. Maybe not. We genuinely do not know.', panel: P('PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✗ cannot check']) },
+    { from: O, to: O, text: 'Do NOT say FAILED. Park the order in COMPENSATION_PENDING.', kind: 'warn', title: 'Be honest about uncertainty', caption: 'Saying FAILED could leave a customer charged for an order that "failed". An honest in-between state is safer. The stock hold is kept for now.', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✗ cannot check']) },
+    { from: O, to: C, text: '202 Accepted  (being sorted out)', kind: 'warn', title: 'Customer told the truth', caption: 'Not "success" and not "failed": still being resolved.', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✗ cannot check']) },
+    { from: PAY, to: PAY, text: 'Container restarted', kind: 'note', title: 'Time passes…', caption: 'The recovery job in the Order service wakes up every 15 seconds and looks for orders in this state.', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✗ cannot check']) },
+    { from: O, to: PAY, text: 'recovery: GET /payments/<orderId>', kind: 'req', title: 'Recovery retries the check', caption: '', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✗ cannot check']) },
+    { from: PAY, to: O, text: '404 no payment exists', kind: 'ok', title: 'Now we know', caption: 'Nothing was charged. (If a charge had existed, the recovery would have refunded it with key void-<orderId>.)', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed']) },
+    { from: O, to: INV, text: 'release the hold', kind: 'warn', title: 'Finish the rollback', caption: '', panel: P('COMPENSATION_PENDING', 9, 1, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed']) },
+    { from: O, to: O, text: 'COMPENSATION_PENDING → FAILED', kind: 'note', title: 'Resolved by itself', caption: 'Nobody had to intervene. Tested for real in <code>scripts/e2e.sh</code> section 8 (stop the container, place an order, start it again, watch it settle).', panel: P('FAILED', 10, 0, 0, [L.r, 'CHARGE_PAYMENT ✗ unavailable', 'VOID_PAYMENT ✓ none needed', 'RELEASE_INVENTORY ✓']) }
+  ] };
+
+  var replay = { label: 'Crash mid-saga, safe replay', participants: names, steps: [
+    { from: O, to: INV, text: 'reserve → 200', kind: 'ok', title: 'Steps 1 and 2 succeed', caption: '', panel: P('PENDING', 9, 1, 0, [L.r]) },
+    { from: O, to: PAY, text: 'charge ₹799 → 200', kind: 'ok', title: '', caption: 'Money is taken.', panel: P('PENDING', 9, 1, 799, [L.r, L.c]) },
+    { from: O, to: INV, text: 'commit the hold', kind: 'req', title: 'Step 3', caption: '', panel: P('PENDING', 9, 1, 799, [L.r, L.c]) },
+    { from: INV, to: O, text: '503 (or the Order service itself crashes here)', kind: 'err', title: 'Failure after the money moved', caption: 'We cannot refund (the customer did nothing wrong) and we cannot confirm yet. The order simply stays PENDING.', panel: P('PENDING', 9, 1, 799, [L.r, L.c, 'COMMIT_INVENTORY ✗ will retry']) },
+    { from: O, to: O, text: 'Recovery job finds an order stuck PENDING for 60s+', kind: 'note', title: 'Replay the whole saga', caption: 'No special recovery code. It just runs the same steps again, because every step is safe to repeat.', panel: P('PENDING', 9, 1, 799, [L.r, L.c, 'COMMIT_INVENTORY ✗ will retry']) },
+    { from: O, to: INV, text: 'reserve again → 200 (replay: still 1 unit, not 2)', kind: 'ok', title: 'Replay step 1', caption: 'Reserve is idempotent per order id. Already reserved means "fine".', panel: P('PENDING', 9, 1, 799, [L.r, L.c, 'COMMIT_INVENTORY ✗ will retry']) },
+    { from: O, to: PAY, text: 'charge again, same key → 200 (replayed, not charged twice)', kind: 'ok', title: 'Replay step 2', caption: 'Same idempotency key, so the Payment service returns the stored answer. Still ₹799, not ₹1,598.', panel: P('PENDING', 9, 1, 799, [L.r, L.c, 'COMMIT_INVENTORY ✗ will retry']) },
+    { from: O, to: INV, text: 'commit the hold → 200', kind: 'ok', title: 'Step 3 works now', caption: '', panel: P('PENDING', 9, 1, 799, [L.r, L.c, L.k]) },
+    { from: O, to: O, text: 'PENDING → CONFIRMED  (tested: OrderSagaIT commitUnavailable…)', kind: 'note', title: 'Recovered', caption: 'After 5 failed attempts the job would give up, refund and mark FAILED instead of retrying forever.', panel: P('CONFIRMED', 9, 1, 799, [L.r, L.c, L.k, L.ok]) }
+  ] };
+
+  var cancel = { label: 'Cancel while payment is down', participants: names, steps: [
+    { from: C, to: O, text: 'POST /orders/<id>/cancel  (order is CONFIRMED)', kind: 'req', title: 'Customer cancels', caption: 'Cancelling is allowed only before the order ships.', panel: P('CONFIRMED', 9, 1, 799, [L.r, L.c, L.k, L.ok]) },
+    { from: O, to: O, text: 'CONFIRMED → CANCELLED, flag "refund + restock still owed"', kind: 'note', title: 'Flip the state first, atomically', caption: 'This guarded update is what stops a race with the warehouse: once CANCELLED, the order can no longer be shipped.', panel: P('CANCELLED', 9, 1, 799, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓']) },
+    { from: O, to: PAY, text: 'refund ₹799  key cancel-<orderId>', kind: 'req', title: 'Now give the money back', caption: '', panel: P('CANCELLED', 9, 1, 799, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓']) },
+    { from: PAY, to: O, text: '503 / connection refused', kind: 'err', title: 'Payment is down', caption: '', panel: P('CANCELLED', 9, 1, 799, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓']) },
+    { from: O, to: C, text: '200 CANCELLED  (refund pending)', kind: 'warn', title: 'The cancel itself still succeeds', caption: 'The customer’s request is honoured. Failing the cancel because a refund is slow would be worse for them.', panel: P('CANCELLED', 9, 1, 799, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓', 'CANCEL_CLEANUP … deferred']) },
+    { from: O, to: PAY, text: 'recovery later: refund ₹799  (same key)', kind: 'req', title: 'Recovery finishes the job', caption: 'Orders flagged "refund + restock owed" are retried until both succeed.', panel: P('CANCELLED', 9, 1, 799, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓', 'CANCEL_CLEANUP … deferred']) },
+    { from: PAY, to: O, text: '200 refunded', kind: 'ok', title: 'Money returned', caption: 'The customer has been refunded in full.', panel: P('CANCELLED', 9, 1, 0, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓', 'REFUND_PAYMENT ✓']) },
+    { from: O, to: INV, text: 'release (restock) → 200', kind: 'ok', title: 'Stock goes back on sale', caption: 'Release also works on committed holds, which is what makes restocking after a cancel possible.', panel: P('CANCELLED', 10, 0, 0, [L.r, L.c, L.k, L.ok, 'CANCEL_ORDER ✓', 'REFUND_PAYMENT ✓', 'RESTOCK_INVENTORY ✓']) }
+  ] };
+
+  Anim.sequencePage({ root: document.getElementById('app'),
+    scenarios: { happy: happy, oos: oos, declined: declined, down: down, killed: killed, replay: replay, cancel: cancel },
+    order: ['happy', 'oos', 'declined', 'down', 'killed', 'replay', 'cancel'] });
+})();
+</script>
+</body>
+</html>

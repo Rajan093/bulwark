@@ -1,0 +1,178 @@
+name: bulwark        # pinned, so networks and volumes are named the same wherever the repository is cloned
+# Infrastructure only. Services are added to this file as they are built.
+# One Postgres container hosts one *database* per service (database-per-service
+# at the logical level; separate containers would exceed a 16 GB laptop).
+x-obs-env: &obs-env
+  # latency histograms so Prometheus can compute p95/p99 (off by default)
+  MANAGEMENT_METRICS_DISTRIBUTION_PERCENTILESHISTOGRAM_HTTP_SERVER_REQUESTS: "true"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16        # Postgres 16 + pgvector extension for policy-doc embeddings
+    command: ["postgres", "-c", "max_connections=200"]   # six services x connection pools exceeds the default of 100
+    environment:
+      POSTGRES_USER: platform
+      POSTGRES_PASSWORD: platform
+    ports: ["5432:5432"]
+    volumes:
+      - ecom_pg:/var/lib/postgresql/data
+      - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U platform"]
+      interval: 5s
+      retries: 10
+    deploy: { resources: { limits: { memory: 768m } } }
+
+  kafka:
+    image: apache/kafka:3.8.0            # single-node KRaft broker (no ZooKeeper)
+    ports: ["9092:9092"]
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:29092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      KAFKA_NUM_PARTITIONS: "3"      # safety net: any topic created implicitly still gets as many partitions as order-events
+      KAFKA_HEAP_OPTS: "-Xmx512m -Xms256m"
+    deploy: { resources: { limits: { memory: 768m } } }
+
+  redis:
+    image: redis:7-alpine
+    ports: ["6379:6379"]
+    deploy: { resources: { limits: { memory: 128m } } }
+
+  auth-service:
+    build: ./services/auth-service
+    environment:
+      <<: *obs-env
+      DB_URL: jdbc:postgresql://postgres:5432/auth
+      AUTH_ISSUER: http://auth-service:8090
+    depends_on: { postgres: { condition: service_healthy } }
+    ports: ["8090:8090"]
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  gateway:
+    build: ./services/gateway
+    environment:
+      <<: *obs-env
+      REDIS_HOST: redis
+      AUTH_URL: http://auth-service:8090
+      ORDER_URL: http://order-service:8080
+      AGENT_URL: http://support-agent-service:8085
+      JWKS_URI: http://auth-service:8090/.well-known/jwks.json
+      AUTH_ISSUER: http://auth-service:8090
+    depends_on: [redis, auth-service]
+    ports: ["8000:8000"]       # the ONLY port a client should ever talk to
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  inventory-service:
+    build: ./services/inventory-service
+    environment:
+      <<: *obs-env
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 20
+      INVENTORY_STRATEGY: ${INVENTORY_STRATEGY:-atomic}   # atomic | optimistic (compare under load)
+      DB_URL: jdbc:postgresql://postgres:5432/inventory
+    depends_on: { postgres: { condition: service_healthy } }
+    ports: ["8081:8081"]       # dev only: seeding stock. Not routed through the gateway.
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  payment-service:
+    build: ./services/payment-service
+    environment:
+      <<: *obs-env
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: 20
+      DB_URL: jdbc:postgresql://postgres:5432/payments
+    depends_on: { postgres: { condition: service_healthy } }
+    ports: ["8082:8082"]       # dev only: the /admin/chaos switch for failure demos.
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  order-service:
+    build: ./services/order-service
+    environment:
+      <<: *obs-env
+      DB_URL: jdbc:postgresql://postgres:5432/orders
+      KAFKA_BOOTSTRAP: kafka:29092
+      INVENTORY_URL: http://inventory-service:8081
+      PAYMENT_URL: http://payment-service:8082
+      JWKS_URI: http://auth-service:8090/.well-known/jwks.json
+      AUTH_ISSUER: http://auth-service:8090
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_started }
+      auth-service: { condition: service_started }
+    deploy: { resources: { limits: { memory: 448m } } }
+
+  notification-service:
+    build: ./services/notification-service
+    environment:
+      <<: *obs-env
+      DB_URL: jdbc:postgresql://postgres:5432/notifications
+      KAFKA_BOOTSTRAP: kafka:29092
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_started }
+    ports: ["8083:8083"]       # dev only: inspect sent notifications
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  support-agent-service:
+    build: ./services/support-agent-service
+    environment:
+      <<: *obs-env
+      DB_URL: jdbc:postgresql://postgres:5432/agent
+      ORDER_URL: http://order-service:8080
+      JWKS_URI: http://auth-service:8090/.well-known/jwks.json
+      AUTH_ISSUER: http://auth-service:8090
+      POLICY_DIR: /policies
+      # Model chain, tried left to right: "scripted" is the rule-based bot (always available, no model needed).
+      # With Ollama installed on the Mac:  AGENT_LLM_CHAIN=ollama,scripted docker compose up -d support-agent-service
+      AGENT_LLM_CHAIN: ${AGENT_LLM_CHAIN:-scripted}
+      OLLAMA_URL: http://host.docker.internal:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:7b}
+    volumes:
+      - ./policies:/policies:ro          # policy-config.yaml (the numbers) + the policy documents the agent searches
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      auth-service: { condition: service_started }
+    ports: ["8085:8085"]       # dev only: the eval runner calls it directly (the gateway's per-user rate limit would throttle 100 cases)
+    deploy: { resources: { limits: { memory: 384m } } }
+
+  frontend:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./frontend/public:/usr/share/nginx/html:ro
+    depends_on: [gateway]
+    ports: ["8088:80"]         # the demo console: http://localhost:8088
+    deploy: { resources: { limits: { memory: 64m } } }
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=2d"]
+    volumes:
+      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports: ["9090:9090"]
+    deploy: { resources: { limits: { memory: 256m } } }
+
+  grafana:
+    image: grafana/grafana-oss:11.3.0
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"          # local demo only: anyone on this machine can view dashboards
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: admin          # local demo only
+    volumes:
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on: [prometheus]
+    ports: ["3000:3000"]
+    deploy: { resources: { limits: { memory: 256m } } }
+
+volumes:
+  ecom_pg:

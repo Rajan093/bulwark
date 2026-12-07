@@ -1,0 +1,32 @@
+server:
+  port: 8085
+spring:
+  application:
+    name: support-agent-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/agent}
+    username: ${DB_USER:platform}
+    password: ${DB_PASSWORD:platform}
+    hikari:
+      maximum-pool-size: 10
+management:
+  endpoints.web.exposure.include: health,prometheus,metrics
+
+auth:
+  jwks-uri: ${JWKS_URI:http://localhost:8090/.well-known/jwks.json}
+  issuer: ${AUTH_ISSUER:http://auth-service:8090}
+  audience: ecommerce
+
+agent:
+  order-url: ${ORDER_URL:http://localhost:8080}
+  http-timeout-ms: 5000
+  # Every number the code enforces AND every number the policy documents quote comes from this one directory.
+  policy-dir: ${POLICY_DIR:/policies}
+  llm:
+    # Tried left to right; the first model that answers wins. "scripted" is the rule-based bot: always available, never
+    # hallucinates, but only understands keywords. Put "ollama" first once a local model is installed.
+    chain: ${AGENT_LLM_CHAIN:scripted}
+    ollama:
+      base-url: ${OLLAMA_URL:http://host.docker.internal:11434}
+      model: ${OLLAMA_MODEL:qwen2.5:7b}
+      timeout-seconds: ${OLLAMA_TIMEOUT_SECONDS:120}

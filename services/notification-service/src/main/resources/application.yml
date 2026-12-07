@@ -1,0 +1,25 @@
+server:
+  port: 8083
+spring:
+  application:
+    name: notification-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/notifications}
+    username: ${DB_USER:platform}
+    password: ${DB_PASSWORD:platform}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP:localhost:9092}
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      enable-auto-commit: false
+      properties:
+        allow.auto.create.topics: false      # a consumer must never invent a topic (it would get the broker's default partition count)
+management:
+  endpoints.web.exposure.include: health,prometheus,metrics
+app:
+  topic: order-events
+  listener-enabled: ${LISTENER_ENABLED:true}
+  retry:
+    attempts: 3            # retries AFTER the first failure, then the message goes to the dead-letter topic
+    backoff-ms: 300

@@ -1,0 +1,15 @@
+Gateway cost and rate-limit isolation (one laptop, everything on it)
+
+fair clients: 20 users x 5 req/s = 100 req/s, each well under the per-user limit (20/s, burst 40)
+abuser:       1 user at 100 req/s, far over it
+
+[straight to Order (no gateway, no limit)]
+  fair clients latency ms: median 2  p95 5  p99 9  max 26
+  fair clients: ok 3001  rate-limited 0  other 0
+  abuser:       ok 3001  rate-limited 0  other 0   (100% let through)
+
+[through the gateway]
+  fair clients latency ms: median 3  p95 6  p99 9  max 54
+  fair clients: ok 3000  rate-limited 0  other 0
+  abuser:       ok 640  rate-limited 2361  other 0   (21% let through)
+

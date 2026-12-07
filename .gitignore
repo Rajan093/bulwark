@@ -1,0 +1,27 @@
+# build output
+target/
+*.class
+*.jar
+
+# tooling and OS noise
+.DS_Store
+node_modules/
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+
+# created by an editor extension (records tool calls); not part of this project
+.github/modernize/
+
+# raw per-run load-generator logs (summaries and the .txt/.csv/.json results are kept)
+load-tests/results/*.k6.log
+load-tests/results/*.confirmed
+load-tests/results/*.kept
+
+# local secrets, if any ever appear
+.env
+*.pem
+
+# personal planning notes, kept local
+idea.md

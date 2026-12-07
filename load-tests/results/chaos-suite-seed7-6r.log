@@ -1,0 +1,14 @@
+suite: 6 rounds, seed 7, 30 orders/s x 10s per round, inventory strategy atomic
+round 1/6  bank-flaky               orders=300 confirmed=54 failed=246  199s  PASS
+round 2/6  kill-inventory           orders=301 confirmed=102 failed=199  73s  PASS
+round 3/6  kill-payment-then-order  orders=215 confirmed=165 failed=50  84s  PASS
+round 4/6  kill-payment-then-order  orders=273 confirmed=162 failed=111  101s  PASS
+round 5/6  kill-inventory           orders=301 confirmed=163 failed=138  76s  PASS
+round 6/6  bank-flaky               orders=301 confirmed=53 failed=248  213s  PASS
+
+== summary ==
+rounds: 6   failed rounds: 0   total orders: 1691
+  bank-flaky                 rounds 2    orders 601    failed rounds 0
+  kill-inventory             rounds 2    orders 602    failed rounds 0
+  kill-payment-then-order    rounds 2    orders 488    failed rounds 0
+RESULT: all invariants held in every round

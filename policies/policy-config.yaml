@@ -1,0 +1,9 @@
+# Single source of truth for every number the support agent enforces or quotes.
+# The agent service reads this file for its checks, and fills the {{placeholders}} in the *.md policy
+# documents from the same file when it indexes them, so the documents and the code cannot disagree.
+refund:
+  window_days: 30            # refund allowed this many days after delivery (the Order service enforces its own copy too)
+  approval_limit_inr: 5000   # refunds above this go to a human approval queue
+agent:
+  max_steps_per_message: 6               # model <-> tool round trips for one customer message
+  max_tool_calls_per_conversation: 20    # hard stop on runaway conversations

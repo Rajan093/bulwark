@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How it works: animations</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  .list { display: grid; gap: 12px; margin-top: 16px; }
+  .item { display: block; text-decoration: none; color: inherit; }
+  .item .card { transition: border-color .15s; }
+  .item:hover .card, .item:focus-visible .card { border-color: var(--accent); }
+  .item h2 { margin: 0 0 4px; font-size: 1.05rem; }
+  .item p { margin: 0; color: var(--muted); font-size: .93rem; }
+  .soon .card { opacity: .6; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>How the platform works</h1>
+  <p class="sub">Interactive explainers for the hard parts of this project. Each one has play, pause and step controls, scenarios you can switch between, and a pointer to the real code and tests. Use the left and right arrow keys to step.</p>
+  <div class="list">
+    <a class="item" href="1-overselling.html"><div class="card"><h2>1. Overselling race <span class="badge ok">built</span></h2><p>Two buyers, one item: naive vs atomic UPDATE vs optimistic locking, then 100 buyers on 10 units.</p></div></a>
+    <a class="item" href="2-idempotent-payment.html"><div class="card"><h2>2. Idempotent payments <span class="badge ok">built</span></h2><p>Lost responses, retries, double charges, two guards, and why bank errors are not cached.</p></div></a>
+    <a class="item" href="3-auth-tokens.html"><div class="card"><h2>3. Auth and tokens <span class="badge ok">built</span></h2><p>Login, RS256 JWTs and the public-key endpoint, refresh rotation, a stolen token and a tampered token.</p></div></a>
+    <a class="item" href="4-gateway.html"><div class="card"><h2>4. The API Gateway <span class="badge ok">built</span></h2><p>JWT check, per-user and per-IP token buckets in Redis, 401 vs 403 vs 429, routing.</p></div></a>
+    <a class="item" href="5-saga.html"><div class="card"><h2>5. Order saga with rollback <span class="badge ok">built</span></h2><p>Reserve, charge, confirm, compensation, the Payment container being killed mid-order, safe replay after a crash.</p></div></a>
+    <a class="item" href="6-outbox.html"><div class="card"><h2>6. Outbox, Kafka and duplicates <span class="badge ok">built</span></h2><p>Why dual writes lose events, the outbox fix, duplicate delivery, Kafka outages, idempotent consumer, dead-letter topic.</p></div></a>
+    <a class="item" href="7-agent-guardrails.html"><div class="card"><h2>7. Agent guardrails <span class="badge ok">built</span></h2><p>The model proposes, code decides: ownership, refund limit and human approval, a hijacked model blocked, a runaway loop stopped.</p></div></a>
+  </div>
+</div>
+</body>
+</html>

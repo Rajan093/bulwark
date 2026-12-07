@@ -1,0 +1,20 @@
+run: atomic-30rps-healthy  (offered 30 orders/s)
+latency of POST /orders (full saga: reserve -> charge -> commit -> confirm), ms:
+  avg 115   median 78   p90 125   p95 289   p99 962   max 1152
+requests: 625   achieved 27.1 req/s   dropped (load generator could not keep up): 0
+outcomes: confirmed 573   clean failures (declined) 27   still settling 0   unexpected 0
+waiting for the recovery job to settle any in-flight orders...
+orders since start, by status:
+  status   | count 
+-----------+-------
+ CONFIRMED |   573
+ FAILED    |    27
+(2 rows)
+
+
+invariants:
+  [32mPASS[0m no order stuck in PENDING / COMPENSATION_PENDING
+  [32mPASS[0m no order charged twice (573 payments, 573 distinct orders)
+  [32mPASS[0m money matches orders: 573 charged-and-kept payments == 573 CONFIRMED orders
+  [32mPASS[0m stock never negative (now 999427)
+  [32mPASS[0m stock exact: 1000000 initial - 573 sold = 999427

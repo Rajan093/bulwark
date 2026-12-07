@@ -1,0 +1,16 @@
+server:
+  port: 8090
+spring:
+  application:
+    name: auth-service
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/auth}
+    username: ${DB_USER:platform}
+    password: ${DB_PASSWORD:platform}
+management:
+  endpoints.web.exposure.include: health,prometheus,metrics
+auth:
+  issuer: ${AUTH_ISSUER:http://auth-service:8090}
+  access-token-ttl-seconds: 900          # 15 minutes: short, so a stolen access token dies quickly
+  refresh-token-ttl-days: 7
+  seed-demo: ${AUTH_SEED_DEMO:true}

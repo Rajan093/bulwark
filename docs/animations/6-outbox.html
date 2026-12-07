@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outbox and Kafka</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>Events without losing any: the outbox pattern</h1>
+  <p class="sub">When an order is confirmed, other services (emails, the support agent) must hear about it. Saving to the database and sending to Kafka are two separate systems, and no transaction spans both. Step through what goes wrong with a naive "do both" and how the outbox fixes it.</p>
+  <div id="app"></div>
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    Event rows written with the state change (same transaction): <code>services/order-service/.../OrderRepository.java</code> (<code>transition</code>, <code>addOutbox</code>)<br>
+    Publisher (polling, <code>FOR UPDATE SKIP LOCKED</code>, stop at first failure): <code>OutboxPublisher.java</code> · Schema: <code>db/migration/V1__init.sql</code> (<code>outbox</code> table)<br>
+    Consumer side: <code>services/notification-service/.../NotificationHandler.java</code> (dedupe on <code>event_id</code>), <code>KafkaConfig.java</code> (retries, then <code>order-events.DLT</code>)<br>
+    Checked for real in <code>scripts/e2e.sh</code> sections 7 and 7b (events arrive, a replayed event is ignored, a poison message is dead-lettered).
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  var O = 0, DB = 1, PUB = 2, K = 3, CON = 4, names = ['Order Service', 'Database', 'Outbox publisher', 'Kafka', 'Consumer'];
+  // outbox rows: [id, label, published?]; kafka: [labels]; processed: [ids] or null to hide
+  function P(order, outbox, kafka, processed) {
+    var h = '<h2>orders table</h2><div class="kv"><span>order-7</span><b>' + order + '</b></div>' +
+      '<h2 style="margin-top:12px">outbox table</h2>';
+    h += outbox.length ? '<table><tr><th>event</th><th>published</th></tr>' + outbox.map(function (r) { return '<tr class="' + (r[2] === 'new' ? 'hi' : '') + '"><td>' + r[0] + '</td><td>' + (r[1] ? 'yes' : '<b>no</b>') + '</td></tr>'; }).join('') + '</table>' : '<span class="dim">empty</span>';
+    h += '<h2 style="margin-top:12px">Kafka topic</h2>';
+    h += kafka.length ? '<table>' + kafka.map(function (m) { return '<tr class="' + (m[1] === 'dup' ? 'bad' : '') + '"><td>' + m[0] + '</td></tr>'; }).join('') + '</table>' : '<span class="dim">empty</span>';
+    if (processed) { h += '<h2 style="margin-top:12px">consumer: processed_event</h2>' + (processed.length ? '<table>' + processed.map(function (m) { return '<tr><td>' + m + '</td></tr>'; }).join('') + '</table>' : '<span class="dim">empty</span>'); }
+    return h;
+  }
+  var E1 = 'E1 OrderConfirmed';
+
+  var lost = { label: 'Dual write: lost event', participants: names.slice(0, 4).filter(function (_, i) { return i !== 2; }), steps: [
+    { from: 0, to: 1, text: 'UPDATE order-7 → CONFIRMED  (COMMIT)', kind: 'ok', title: 'Step 1: save to the database', caption: 'The naive approach does two things in a row: write to the database, then publish to Kafka.', panel: P('CONFIRMED', [], [], null) },
+    { from: 0, to: 0, text: 'Process crashes (deploy, out-of-memory, power) before sending', kind: 'err', title: 'Crash between the two writes', caption: 'The order really is confirmed in the database, but the program died one line before the next one.', panel: P('CONFIRMED', [], [], null) },
+    { from: 0, to: 2, text: 'publish OrderConfirmed  (never runs)', kind: 'err', title: 'The event is lost forever', caption: 'Nothing remembers that an event was owed. No email is sent, the support agent never hears about the order, and no error is logged anywhere. This is the silent failure the outbox prevents.', panel: P('CONFIRMED', [], [], null) }
+  ] };
+  var phantom = { label: 'Dual write: phantom event', participants: ['Order Service', 'Database', 'Kafka'], steps: [
+    { from: 0, to: 1, text: 'BEGIN … UPDATE order-7 → CONFIRMED (not committed yet)', kind: 'req', title: 'Publish first, to be "safe"?', caption: 'Trying the other order: send the event while the database transaction is still open.', panel: P('PENDING', [], [], null) },
+    { from: 0, to: 2, text: 'publish OrderConfirmed → delivered', kind: 'ok', title: 'The world already knows', caption: 'The event is out. Consumers may already be sending the confirmation email.', panel: P('PENDING', [], [['E1 OrderConfirmed']], null) },
+    { from: 1, to: 0, text: 'COMMIT fails (deadlock, constraint, connection drop) → ROLLBACK', kind: 'err', title: 'The database says no', caption: 'The order is still PENDING in the database.', panel: P('PENDING', [], [['E1 OrderConfirmed', 'dup']], null) },
+    { from: 0, to: 0, text: 'Kafka has an event for something that never happened', kind: 'note', title: 'A phantom event', caption: 'The customer got a "confirmed" email for an order that is not confirmed. You cannot un-send a message. Either order of the two writes is broken.', panel: P('PENDING', [], [['E1 OrderConfirmed', 'dup']], null) }
+  ] };
+  var ok = { label: 'Outbox: one transaction', participants: names, steps: [
+    { from: 0, to: 1, text: 'BEGIN  UPDATE order-7 → CONFIRMED', kind: 'req', title: 'Idea: Kafka is not in the transaction at all', caption: 'Instead of calling Kafka, write the event into a table in the SAME database.', panel: P('PENDING', [], [], null) },
+    { from: 0, to: 1, text: 'INSERT outbox row (E1 OrderConfirmed)  then COMMIT', kind: 'req', title: 'Both or neither', caption: 'The order change and the event row are one atomic transaction. Either both exist or neither does. A crash anywhere leaves a consistent database.', panel: P('CONFIRMED', [[E1, false, 'new']], [], null) },
+    { from: 2, to: 1, text: 'poll every 200ms: unpublished rows FOR UPDATE SKIP LOCKED', kind: 'req', title: 'A separate publisher does the sending', caption: 'A background loop looks for rows that have not been sent yet. SKIP LOCKED lets several copies of the service share the work without double-sending or blocking each other.', panel: P('CONFIRMED', [[E1, false]], [], null) },
+    { from: 2, to: 3, text: 'send key=order-7 (acks=all, idempotent producer)', kind: 'req', title: 'Publish to Kafka', caption: 'The key is the order id, so all events for one order go to the same partition and stay in order.', panel: P('CONFIRMED', [[E1, false]], [], null) },
+    { from: 3, to: 2, text: 'ack: stored on the broker', kind: 'ok', title: 'Kafka confirms', caption: '', panel: P('CONFIRMED', [[E1, false]], [[E1]], null) },
+    { from: 2, to: 1, text: 'UPDATE outbox SET published_at = now()', kind: 'req', title: 'Remember it was sent', caption: '', panel: P('CONFIRMED', [[E1, true, 'new']], [[E1]], null) },
+    { from: 3, to: 4, text: 'deliver OrderConfirmed', kind: 'ok', title: 'Consumers receive it', caption: 'The event is guaranteed to arrive eventually, even if Kafka or the publisher was down for a while. The price: it can arrive <b>more than once</b> (next scenario).', panel: P('CONFIRMED', [[E1, true]], [[E1]], null) }
+  ] };
+  var dup = { label: 'Crash after send: duplicate', participants: names, steps: [
+    { from: 2, to: 3, text: 'send E1 → ack', kind: 'ok', title: 'Sent successfully', caption: 'Starting at the point where the publisher has just sent the event.', panel: P('CONFIRMED', [[E1, false]], [[E1]], null) },
+    { from: 2, to: 2, text: 'Crash before marking the row as published', kind: 'err', title: 'The gap that cannot be closed', caption: 'There is no transaction spanning Kafka and the database, so "sent" and "recorded as sent" can never be made atomic.', panel: P('CONFIRMED', [[E1, false]], [[E1]], null) },
+    { from: 2, to: 1, text: 'restart: unpublished rows → E1 again', kind: 'req', title: 'On restart, the row still says "not published"', caption: 'The publisher cannot know the earlier send worked, so it sends again. Better a duplicate than a loss.', panel: P('CONFIRMED', [[E1, false]], [[E1]], null) },
+    { from: 2, to: 3, text: 'send E1 again → ack', kind: 'warn', title: 'Kafka now holds two copies', caption: 'This is "at-least-once" delivery: never lost, sometimes repeated. True exactly-once across two systems is not available, so we make duplicates harmless instead.', panel: P('CONFIRMED', [[E1, false]], [[E1], [E1, 'dup']], null) },
+    { from: 2, to: 1, text: 'mark published', kind: 'req', title: 'Recorded as sent', caption: 'This time the publisher survives long enough to record it.', panel: P('CONFIRMED', [[E1, true]], [[E1], [E1, 'dup']], null) },
+    { from: 3, to: 4, text: 'deliver E1, then E1 again (same eventId)', kind: 'warn', title: 'The consumer sees it twice', caption: 'Both copies carry the same <b>eventId</b>. That id is what lets a consumer recognise a repeat. See "Idempotent consumer".', panel: P('CONFIRMED', [[E1, true]], [[E1], [E1, 'dup']], null) }
+  ] };
+  var kdown = { label: 'Kafka down: nothing lost', participants: names, steps: [
+    { from: 0, to: 1, text: 'orders confirmed: E1, E2, E3 saved with outbox rows', kind: 'ok', title: 'Business carries on', caption: 'Confirming orders does not need Kafka at all, so a Kafka outage does not stop sales.', panel: P('CONFIRMED', [['E1 OrderConfirmed', false], ['E2 OrderConfirmed', false], ['E3 OrderConfirmed', false]], [], null) },
+    { from: 2, to: 3, text: 'send E1 → connection failed', kind: 'err', title: 'Kafka is unreachable', caption: '', panel: P('CONFIRMED', [['E1 OrderConfirmed', false], ['E2 OrderConfirmed', false], ['E3 OrderConfirmed', false]], [], null) },
+    { from: 2, to: 2, text: 'Stop at the FIRST failure and retry on the next poll', kind: 'note', title: 'Keep the order', caption: 'If it skipped E1 and sent E2, events for the same order could arrive out of sequence. Stopping keeps order.', panel: P('CONFIRMED', [['E1 OrderConfirmed', false], ['E2 OrderConfirmed', false], ['E3 OrderConfirmed', false]], [], null) },
+    { from: 0, to: 1, text: 'more orders… the outbox just grows', kind: 'note', title: 'The database is the buffer', caption: 'Events wait safely in the table. Nothing is lost while Kafka is away.', panel: P('CONFIRMED', [['E1 OrderConfirmed', false], ['E2 OrderConfirmed', false], ['E3 OrderConfirmed', false], ['E4 OrderConfirmed', false]], [], null) },
+    { from: 2, to: 3, text: 'Kafka is back: E1, E2, E3, E4 in order', kind: 'ok', title: 'Catch up', caption: 'The publisher drains the backlog in order, marking each row as it goes.', panel: P('CONFIRMED', [['E1 OrderConfirmed', true], ['E2 OrderConfirmed', true], ['E3 OrderConfirmed', true], ['E4 OrderConfirmed', true]], [['E1'], ['E2'], ['E3'], ['E4']], null) }
+  ] };
+  var idem = { label: 'Idempotent consumer', participants: ['Kafka', 'Consumer', 'Database'], steps: [
+    { from: 0, to: 1, text: 'deliver E1 OrderConfirmed', kind: 'req', title: 'First delivery', caption: 'The Notification service checks, before doing anything, whether this eventId was already handled.', panel: P('CONFIRMED', [[E1, true]], [[E1]], []) },
+    { from: 1, to: 2, text: 'BEGIN  INSERT processed_event(E1)  → inserted', kind: 'ok', title: 'Claim the event id', caption: 'The id is a primary key, so only the first insert can succeed.', panel: P('CONFIRMED', [[E1, true]], [[E1]], ['E1']) },
+    { from: 1, to: 2, text: 'record the notification (email) + COMMIT', kind: 'req', title: 'Do the work in the same transaction', caption: 'The "I handled it" marker and the effect commit together, so a crash cannot leave one without the other.', panel: P('CONFIRMED', [[E1, true]], [[E1]], ['E1']) },
+    { from: 0, to: 1, text: 'deliver E1 AGAIN (duplicate from the outbox crash)', kind: 'warn', title: 'The duplicate arrives', caption: '', panel: P('CONFIRMED', [[E1, true]], [[E1], [E1, 'dup']], ['E1']) },
+    { from: 1, to: 2, text: 'INSERT processed_event(E1) → conflict, already there', kind: 'warn', title: 'Recognised', caption: '', panel: P('CONFIRMED', [[E1, true]], [[E1], [E1, 'dup']], ['E1']) },
+    { from: 1, to: 1, text: 'Skip the work. Acknowledge the message.', kind: 'note', title: 'Duplicate made harmless', caption: 'The customer gets one email, not two. At-least-once delivery plus an idempotent consumer behaves like exactly-once in effect.', panel: P('CONFIRMED', [[E1, true]], [[E1], [E1, 'dup']], ['E1']) }
+  ] };
+  var dlt = { label: 'Poison message → dead-letter', participants: ['Kafka', 'Consumer', 'Dead-letter topic'], steps: [
+    { from: 0, to: 1, text: 'deliver a malformed message (not valid JSON)', kind: 'req', title: 'A message that can never succeed', caption: 'Bad data, not a temporary glitch.', panel: '' },
+    { from: 1, to: 1, text: 'processing fails. Retry 1 … 2 … 3 (short pauses)', kind: 'err', title: 'Retry a few times', caption: 'Retries are right for temporary problems. They are wrong for this one.', panel: '' },
+    { from: 1, to: 2, text: 'publish to order-events.DLT with the error attached', kind: 'warn', title: 'Move it aside', caption: 'After the retries are used up, the message is parked on a dead-letter topic with the reason it failed.', panel: '' },
+    { from: 1, to: 0, text: 'commit the offset and carry on with the next message', kind: 'ok', title: 'The queue is not blocked', caption: 'Without this, one bad message would stall every event behind it forever. A human can inspect the dead-letter topic later and replay or discard.', panel: '' }
+  ] };
+
+  Anim.sequencePage({ root: document.getElementById('app'),
+    scenarios: { lost: lost, phantom: phantom, ok: ok, dup: dup, kdown: kdown, idem: idem, dlt: dlt },
+    order: ['lost', 'phantom', 'ok', 'dup', 'kdown', 'idem', 'dlt'], defaultId: 'ok' });
+})();
+</script>
+</body>
+</html>

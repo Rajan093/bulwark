@@ -1,0 +1,7 @@
+round,fault,orders,confirmed,failed,seconds,result
+1,bank-flaky,300,54,246,199,PASS
+2,kill-inventory,301,102,199,73,PASS
+3,kill-payment-then-order,215,165,50,84,PASS
+4,kill-payment-then-order,273,162,111,101,PASS
+5,kill-inventory,301,163,138,76,PASS
+6,bank-flaky,301,53,248,213,PASS

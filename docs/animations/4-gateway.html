@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gateway request path</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>The API Gateway: one front door</h1>
+  <p class="sub">Every request enters through the gateway. It rejects bad requests cheaply, limits how fast anyone can call, then routes to the right service. Step through four situations.</p>
+  <div id="app"></div>
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    Token + role rules: <code>services/gateway/.../SecurityConfig.java</code> · Who is rate-limited (IP vs user): <code>RateLimitKeys.java</code><br>
+    Routes + limits: <code>services/gateway/src/main/resources/application.yml</code> · Request-id stamping: <code>CorrelationIdFilter.java</code>
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  function bucket(n, cap, label) {
+    var t = ''; for (var i = 0; i < cap; i++) t += '<div class="tok' + (i < n ? ' full' : '') + '"></div>';
+    return '<h2>' + label + '</h2><div class="bucket">' + t + '</div><div class="kv" style="margin-top:8px"><span>tokens left</span><b>' + n + ' / ' + cap + '</b></div>' +
+      '<p class="dim" style="font-size:.85rem;margin:8px 0 0">Each request takes 1 token. The bucket refills at 2 tokens per second, up to the maximum.</p>';
+  }
+  var valid = { label: 'Valid request', participants: ['Client', 'JWT check', 'Rate limiter', 'Redis', 'Order Service'], steps: [
+    { from: 0, to: 1, text: 'GET /api/orders  Bearer <JWT>', kind: 'req', title: 'Request arrives', caption: 'Everything comes in on one port (8000). Clients never talk to services directly.', panel: '' },
+    { from: 1, to: 1, text: 'signature ✓ expiry ✓ issuer ✓ audience ✓ → user u-alice, ROLE_CUSTOMER', kind: 'note', title: 'Authenticate', caption: 'Bad tokens would be rejected right here, before costing anything downstream.', panel: '' },
+    { from: 1, to: 2, text: 'authenticated as u-alice', kind: 'req', title: 'Rate limit this user', caption: 'Logged-in traffic is limited <b>per user</b>, so one noisy client cannot starve everyone else.', panel: bucket(40, 40, 'u-alice’s bucket') },
+    { from: 2, to: 3, text: 'take 1 token for key "u-alice"  (atomic Lua script)', kind: 'req', title: 'Bucket lives in Redis', caption: 'The counter is in Redis, not in the gateway’s memory, so it stays correct even with several gateway copies running.', panel: bucket(40, 40, 'u-alice’s bucket') },
+    { from: 3, to: 2, text: 'allowed · 39 tokens left', kind: 'ok', title: 'Allowed', caption: '', panel: bucket(39, 40, 'u-alice’s bucket') },
+    { from: 2, to: 4, text: '/api/orders → /orders  + X-Request-Id', kind: 'req', title: 'Route', caption: 'The gateway rewrites the path and stamps a request id so the same request can be traced in every service’s logs.', panel: bucket(39, 40, 'u-alice’s bucket') },
+    { from: 4, to: 0, text: '200 OK  X-RateLimit-Remaining: 39', kind: 'ok', title: 'Response', caption: 'The remaining allowance is returned in a header so well-behaved clients can slow down on their own.', panel: bucket(39, 40, 'u-alice’s bucket') }
+  ] };
+  var notoken = { label: 'No token', participants: ['Client', 'JWT check', 'Rate limiter', 'Order Service'], steps: [
+    { from: 0, to: 1, text: 'GET /api/orders  (no Authorization header)', kind: 'req', title: 'Anonymous request', caption: '', panel: '' },
+    { from: 1, to: 0, text: '401 Unauthorized', kind: 'err', title: 'Stopped at the door', caption: 'The rate limiter and the Order Service are never reached. Rejecting early is cheap, so junk traffic cannot load the services.', panel: '' }
+  ] };
+  var admin = { label: 'Customer hits admin', participants: ['Client', 'JWT check', 'Order Service'], steps: [
+    { from: 0, to: 1, text: 'POST /api/admin/orders/x/ship  Bearer <Alice’s JWT>', kind: 'req', title: 'Valid token, wrong privilege', caption: 'Alice is a real, logged-in customer.', panel: '' },
+    { from: 1, to: 1, text: 'token valid ✓ · path /api/admin/** requires ROLE_ADMIN · token roles = [CUSTOMER] ✗', kind: 'note', title: 'Authentication ≠ authorization', caption: '"Who are you?" passed. "Are you allowed?" failed.', panel: '' },
+    { from: 1, to: 0, text: '403 Forbidden', kind: 'err', title: 'Rejected', caption: '401 means "I do not know who you are". 403 means "I know, and the answer is no".', panel: '' }
+  ] };
+  var burst = { label: 'Burst → 429', participants: ['Client', 'Rate limiter', 'Redis', 'Auth Service'], steps: [
+    { from: 0, to: 0, text: 'A script hammers /api/auth/login from one IP', kind: 'note', title: 'Password-guessing attempt', caption: 'Login is public, so the key is the client’s <b>IP address</b> with a strict limit: bucket of 10, refill 2 per second.', panel: bucket(10, 10, 'this IP’s bucket') },
+    { from: 0, to: 1, text: 'requests 1 to 10, sent back to back', kind: 'req', title: 'A burst is allowed', caption: 'A full bucket lets a short burst through, which is friendly to real users who click twice.', panel: bucket(10, 10, 'this IP’s bucket') },
+    { from: 1, to: 3, text: 'each of the 10 is forwarded', kind: 'ok', title: 'Each takes one token', caption: 'The bucket is now empty.', panel: bucket(0, 10, 'this IP’s bucket') },
+    { from: 0, to: 1, text: 'request 11', kind: 'req', title: 'The bucket is empty', caption: '', panel: bucket(0, 10, 'this IP’s bucket') },
+    { from: 1, to: 2, text: 'take 1 token for this IP', kind: 'req', title: 'Ask Redis', caption: '', panel: bucket(0, 10, 'this IP’s bucket') },
+    { from: 2, to: 1, text: 'denied · 0 tokens', kind: 'err', title: 'Denied', caption: '', panel: bucket(0, 10, 'this IP’s bucket') },
+    { from: 1, to: 0, text: '429 Too Many Requests', kind: 'err', title: 'Throttled', caption: 'The Auth Service never saw request 11. That slows password guessing to about 2 attempts per second per IP. (We ran this for real: 10 × 200, then 429s.)', panel: bucket(0, 10, 'this IP’s bucket') },
+    { from: 0, to: 1, text: '…1 second later, request 12', kind: 'req', title: 'Tokens refill', caption: 'Two tokens came back.', panel: bucket(2, 10, 'this IP’s bucket') },
+    { from: 1, to: 3, text: 'allowed again', kind: 'ok', title: 'A steady 2 per second is fine', caption: 'The token bucket allows bursts but enforces an average rate. That is the whole algorithm.', panel: bucket(1, 10, 'this IP’s bucket') }
+  ] };
+  Anim.sequencePage({ root: document.getElementById('app'), scenarios: { valid: valid, notoken: notoken, admin: admin, burst: burst }, order: ['valid', 'notoken', 'admin', 'burst'] });
+})();
+</script>
+</body>
+</html>

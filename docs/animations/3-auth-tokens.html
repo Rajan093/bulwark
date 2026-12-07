@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Auth and tokens</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>Auth: login, JWT, refresh, and theft</h1>
+  <p class="sub">The Auth Service signs tokens with a private key. Everyone else verifies them with the matching public key and can never forge one. Step through login, expiry, a stolen refresh token and a tampered token.</p>
+  <div id="app"></div>
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    Login / refresh rotation / reuse detection: <code>services/auth-service/.../AuthService.java</code> · Key pair + JWKS: <code>KeyService.java</code><br>
+    Gateway token check (signature, expiry, issuer, audience): <code>services/gateway/.../SecurityConfig.java</code> · Tests: <code>AuthServiceIT.java</code>
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  function claims() {
+    return '<h2>Access token (JWT) payload</h2><div class="kv"><span>sub</span><b>u-alice</b></div><div class="kv"><span>aud</span><b>ecommerce</b></div>' +
+      '<div class="kv"><span>roles</span><b>["CUSTOMER"]</b></div><div class="kv"><span>iss</span><b>auth-service</b></div><div class="kv"><span>expires</span><b>in 15 min</b></div>' +
+      '<p class="dim" style="font-size:.85rem;margin:8px 0 0">Header says <code>alg: RS256</code> and <code>kid</code> (which public key to use). The signature is made with the Auth Service’s <b>private</b> key.</p>';
+  }
+  function rt(rows) {
+    return '<h2>refresh_token table</h2><table><tr><th>token</th><th>family</th><th>status</th></tr>' +
+      rows.map(function (r) { return '<tr class="' + (r[3] || '') + '"><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>'; }).join('') + '</table>' +
+      '<p class="dim" style="font-size:.85rem;margin:8px 0 0">Tokens are stored as hashes. A "family" is one login’s chain of refreshes.</p>';
+  }
+  var login = { label: 'Login and use the token', participants: ['Client', 'Gateway', 'Auth Service', 'Order Service'], steps: [
+    { from: 0, to: 1, text: 'POST /api/auth/login  email, password, clientId', kind: 'req', title: 'Alice logs in', caption: 'Login goes through the gateway like everything else. It is a public route, with a strict per-IP rate limit.', panel: '' },
+    { from: 1, to: 2, text: 'forward to Auth Service', kind: 'req', title: 'Gateway routes it', caption: '', panel: '' },
+    { from: 2, to: 2, text: 'bcrypt-check password · load roles for this app · sign JWT with PRIVATE key', kind: 'note', title: 'Auth Service decides', caption: 'The password is never stored, only its bcrypt hash. Unknown email and wrong password return the same error and take the same time, so attackers cannot tell which emails exist.', panel: '' },
+    { from: 2, to: 0, text: '200  accessToken (15 min) + refreshToken (7 days)', kind: 'ok', title: 'Two tokens', caption: 'Short-lived access token for API calls. Long-lived refresh token only to get new access tokens.', panel: claims() },
+    { from: 0, to: 1, text: 'GET /api/orders   Authorization: Bearer <JWT>', kind: 'req', title: 'Calling the API', caption: 'The client sends the access token with every request.', panel: claims() },
+    { from: 1, to: 2, text: 'GET /.well-known/jwks.json  (first time only)', kind: 'req', title: 'Gateway fetches the public key', caption: 'It needs the Auth Service’s <b>public</b> key to check signatures. The key is cached after the first fetch.', panel: claims() },
+    { from: 2, to: 1, text: 'public keys (no secret inside)', kind: 'ok', title: 'Public key only', caption: 'A public key can verify a signature but cannot create one. This is why we use RS256 and not a shared secret. A test checks that the private fields are never published.', panel: claims() },
+    { from: 1, to: 1, text: 'check signature ✓  expiry ✓  issuer ✓  audience = ecommerce ✓', kind: 'note', title: 'Gateway validates the token', caption: 'No call to the Auth Service per request, so logins do not become a bottleneck.', panel: claims() },
+    { from: 1, to: 3, text: 'forward request + same token + X-Request-Id', kind: 'req', title: 'Forward', caption: '', panel: claims() },
+    { from: 3, to: 3, text: 'verify the token AGAIN, then only return orders where owner = sub (u-alice)', kind: 'note', title: 'Services never just trust the gateway', caption: 'If someone reaches a service directly, bypassing the gateway, the token check still applies. Ownership comes from the verified token, never from anything the client or the AI agent claims.', panel: claims() },
+    { from: 3, to: 0, text: '200  only Alice’s orders', kind: 'ok', title: 'Done', caption: '', panel: claims() }
+  ] };
+  var refresh = { label: 'Expired token → refresh', participants: ['Client', 'Gateway', 'Auth Service'], steps: [
+    { from: 0, to: 1, text: 'GET /api/orders  (token is 16 minutes old)', kind: 'req', title: 'Token has expired', caption: 'Access tokens live 15 minutes on purpose: if one leaks, it stops working soon.', panel: rt([['R1', 'F1', 'active', 'hi']]) },
+    { from: 1, to: 0, text: '401 token expired', kind: 'err', title: 'Rejected at the gateway', caption: 'The expiry claim is in the past. The request never reaches a service.', panel: rt([['R1', 'F1', 'active']]) },
+    { from: 0, to: 2, text: 'POST /auth/refresh  refreshToken R1', kind: 'req', title: 'Use the refresh token', caption: 'The client quietly exchanges its refresh token for a new access token. The user does not notice.', panel: rt([['R1', 'F1', 'active', 'hi']]) },
+    { from: 2, to: 2, text: 'R1 is valid → mark R1 USED → create R2 (same family)', kind: 'note', title: 'Rotation', caption: 'Every refresh token works <b>once</b>. Using it hands you a new one and burns the old one.', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active', 'hi']]) },
+    { from: 2, to: 0, text: '200  new accessToken + refreshToken R2', kind: 'ok', title: 'New pair', caption: 'Roles are re-read from the database at this moment, so a removed role takes effect at the next refresh.', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active']]) },
+    { from: 0, to: 1, text: 'GET /api/orders  (new token)', kind: 'req', title: 'Retry the original call', caption: '', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active']]) },
+    { from: 1, to: 0, text: '200 OK', kind: 'ok', title: 'Works', caption: '', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active']]) }
+  ] };
+  var stolen = { label: 'Stolen refresh token', participants: ['Real user', 'Attacker', 'Auth Service'], steps: [
+    { from: 0, to: 2, text: 'refresh with R1  →  gets R2', kind: 'ok', title: 'Normal refresh', caption: 'The real user refreshes as usual. R1 is now used up, R2 is the live token.', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active']]) },
+    { from: 1, to: 1, text: 'Has a stolen copy of R1 (from an old log, backup or network capture)', kind: 'note', title: 'The attacker appears', caption: 'The attacker only has the <i>old</i> token, but the system does not know that yet.', panel: rt([['R1', 'F1', 'used'], ['R2', 'F1', 'active']]) },
+    { from: 1, to: 2, text: 'refresh with R1', kind: 'req', title: 'Replaying the old token', caption: '', panel: rt([['R1', 'F1', 'used', 'hi'], ['R2', 'F1', 'active']]) },
+    { from: 2, to: 2, text: 'R1 was already used! Real clients never do this. Someone has a copy.', kind: 'note', title: 'Reuse detected', caption: 'Because every token is single-use, a second use of R1 can only mean theft (or a bug). The system cannot know <i>who</i> is the thief, so it assumes the worst.', panel: rt([['R1', 'F1', 'used', 'bad'], ['R2', 'F1', 'active']]) },
+    { from: 2, to: 2, text: 'revoke the WHOLE family F1: R2 dies too', kind: 'warn', title: 'Burn the whole chain', caption: 'Both the attacker and the real user lose their sessions.', panel: rt([['R1', 'F1', 'revoked'], ['R2', 'F1', 'revoked', 'bad']]) },
+    { from: 2, to: 1, text: '401 REFRESH_TOKEN_REUSED', kind: 'err', title: 'Attacker is locked out', caption: '', panel: rt([['R1', 'F1', 'revoked'], ['R2', 'F1', 'revoked']]) },
+    { from: 0, to: 2, text: 'refresh with R2', kind: 'req', title: 'The real user is also kicked out', caption: '', panel: rt([['R1', 'F1', 'revoked'], ['R2', 'F1', 'revoked']]) },
+    { from: 2, to: 0, text: '401 → please log in again', kind: 'warn', title: 'Small price, big safety', caption: 'The user logs in with their password again (a new family). An access token the attacker may already hold expires within 15 minutes. Tested in <code>refreshRotates_andReusingAnOldTokenRevokesTheWholeFamily</code>.', panel: rt([['R1', 'F1', 'revoked'], ['R2', 'F1', 'revoked'], ['R3', 'F2', 'active', 'hi']]) }
+  ] };
+  var forged = { label: 'Tampered token', participants: ['Attacker', 'Gateway'], steps: [
+    { from: 0, to: 0, text: 'Edits their own token: roles ["CUSTOMER"] → ["ADMIN"]', kind: 'note', title: 'Trying to promote themselves', caption: 'A JWT payload is just base64 text, so anyone can edit it.', panel: '<h2>Payload edited</h2><div class="kv"><span>roles</span><b style="color:var(--err)">["ADMIN"]</b></div><p class="dim" style="font-size:.85rem">But the signature at the end was computed over the <i>original</i> payload.</p>' },
+    { from: 0, to: 1, text: 'GET /api/admin/orders/x/ship   Bearer <edited JWT>', kind: 'req', title: 'Sends it anyway', caption: '', panel: '' },
+    { from: 1, to: 1, text: 'recompute signature check with the PUBLIC key → mismatch', kind: 'note', title: 'Signature does not match', caption: 'Changing even one character of the payload breaks the signature.', panel: '' },
+    { from: 1, to: 0, text: '401 Unauthorized', kind: 'err', title: 'Rejected', caption: '', panel: '' },
+    { from: 0, to: 0, text: 'Can they just re-sign it? No: only the Auth Service holds the private key.', kind: 'note', title: 'Why RS256, not a shared secret', caption: 'With a shared secret (HS256), <b>every</b> service that can verify tokens could also forge them, and one leaked service leaks everything. With RS256 only the Auth Service can sign. Everyone else just verifies.', panel: '' }
+  ] };
+  Anim.sequencePage({ root: document.getElementById('app'), scenarios: { login: login, refresh: refresh, stolen: stolen, forged: forged }, order: ['login', 'refresh', 'stolen', 'forged'] });
+})();
+</script>
+</body>
+</html>

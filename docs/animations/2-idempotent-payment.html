@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Idempotent payment</title>
+<link rel="stylesheet" href="shared.css">
+</head>
+<body>
+<div class="wrap">
+  <div class="nav"><a href="index.html">← All animations</a></div>
+  <h1>Idempotent payments: never charge twice</h1>
+  <p class="sub">Networks lose responses. A client that never got an answer must retry, but it cannot know whether the first attempt charged the card. Pick a scenario and watch how the Idempotency-Key and the database make a retry safe.</p>
+  <div id="app"></div>
+  <div class="card code-ref">
+    <b>Where this is in the code</b><br>
+    Key handling: <code>services/payment-service/.../IdempotencyService.java</code> · Charge logic + unique-per-order guard: <code>PaymentService.java</code><br>
+    Mock bank that fails on purpose: <code>MockGateway.java</code> · Tests: <code>PaymentServiceIT.java</code> (same key twice, 20 concurrent retries, decline replay, transient error not cached)
+  </div>
+</div>
+<script src="shared.js"></script>
+<script>
+(function () {
+  function tbl(title, head, rows) {
+    return '<h2>' + title + '</h2><table><tr>' + head.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr>' +
+      (rows.length ? rows.map(function (r) { return '<tr class="' + (r.cls || '') + '">' + r.c.map(function (c) { return '<td>' + c + '</td>'; }).join('') + '</tr>'; }).join('') :
+        '<tr><td colspan="' + head.length + '" class="dim">empty</td></tr>') + '</table>';
+  }
+  function P(idem, pays, charges) {
+    return tbl('idempotency table', ['key', 'state', 'answer'], idem) + '<div style="height:10px"></div>' +
+      tbl('payments table', ['order', 'amount'], pays) +
+      '<div class="kv" style="margin-top:10px"><span>Times the bank charged the card</span><b style="color:' + (charges > 1 ? 'var(--err)' : 'inherit') + '">' + charges + '</b></div>';
+  }
+  var I = function (k, s, a, cls) { return { c: [k, s, a || '–'], cls: cls }; };
+  var PAY = function (cls) { return { c: ['order-42', '₹499'], cls: cls }; };
+  var C = 0, API = 1, DB = 2, BANK = 3, names = ['Client', 'Payment API', 'Database', 'Bank'];
+
+  var scenarios = {
+    lost: { label: 'Lost response, safe retry', participants: names, steps: [
+      { from: C, to: API, text: 'POST /payments  Idempotency-Key: K1  order-42 ₹499', kind: 'req', title: 'Client pays', caption: 'The client generates a unique key (K1) for this purchase attempt and sends it in a header.', panel: P([], [], 0) },
+      { from: API, to: DB, text: 'INSERT key K1 as IN_PROGRESS', kind: 'req', title: 'Claim the key', caption: 'Before doing anything, the API tries to insert the key. The database allows only one winner per key.', panel: P([I('K1', 'IN_PROGRESS', null, 'hi')], [], 0) },
+      { from: DB, to: API, text: '1 row inserted: you own K1', kind: 'ok', title: 'Claimed', caption: 'This request is the first one with K1, so it may do the real work.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: API, to: BANK, text: 'charge ₹499', kind: 'req', title: 'Call the bank', caption: 'Now the (mock) bank is asked to take the money.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: BANK, to: API, text: 'OK, charged', kind: 'ok', title: 'Bank says yes', caption: 'The card is charged once.', panel: P([I('K1', 'IN_PROGRESS')], [], 1) },
+      { from: API, to: DB, text: 'save payment + store answer for K1', kind: 'req', title: 'Remember the answer', caption: 'The payment row and the final answer (200 CHARGED) are saved under K1.', panel: P([I('K1', 'DONE', '200 CHARGED', 'hi')], [PAY('hi')], 1) },
+      { from: API, to: C, text: '200 CHARGED  (lost in the network!)', kind: 'err', title: 'The reply never arrives', caption: 'The server did everything right, but the response is dropped on the way back.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) },
+      { from: C, to: C, text: 'Timeout. Did it charge? Unknown. Retry with the SAME key K1.', kind: 'note', title: 'The client cannot tell', caption: 'From the client’s side, "payment failed" and "reply lost" look identical. Retrying with a <b>new</b> key would be dangerous, so it reuses K1.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) },
+      { from: C, to: API, text: 'POST /payments  Idempotency-Key: K1  (same body)', kind: 'req', title: 'Retry', caption: 'Same key, same body.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) },
+      { from: API, to: DB, text: 'INSERT key K1 → conflict, already exists', kind: 'warn', title: 'Key already known', caption: 'The insert does nothing because K1 exists. The API reads the stored row instead.', panel: P([I('K1', 'DONE', '200 CHARGED', 'hi')], [PAY()], 1) },
+      { from: API, to: C, text: '200 CHARGED  (replayed from the stored answer)', kind: 'ok', title: 'Same answer, no second charge', caption: 'The bank was <b>not</b> called again. The card was charged exactly once, and the client finally got its answer.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) }
+    ] },
+    nokey: { label: 'No key: double charge', participants: names, steps: [
+      { from: C, to: API, text: 'POST /payments  order-42 ₹499  (no key, no guard)', kind: 'req', title: 'A naive payment API', caption: 'Imagine a payment endpoint with no idempotency protection at all.', panel: P([], [], 0) },
+      { from: API, to: BANK, text: 'charge ₹499', kind: 'req', title: 'Charge', caption: 'It just calls the bank.', panel: P([], [], 0) },
+      { from: BANK, to: API, text: 'OK, charged', kind: 'ok', title: 'Charged once', caption: 'So far, so good.', panel: P([], [], 1) },
+      { from: API, to: C, text: '200 CHARGED  (lost in the network!)', kind: 'err', title: 'Reply lost', caption: 'Same network failure as before.', panel: P([], [PAY()], 1) },
+      { from: C, to: API, text: 'Timeout → retry: POST /payments order-42 ₹499', kind: 'req', title: 'Client retries', caption: 'The client has no choice but to try again.', panel: P([], [PAY()], 1) },
+      { from: API, to: BANK, text: 'charge ₹499  (again!)', kind: 'req', title: 'The API cannot tell it is a retry', caption: 'It has no memory of the first request, so it treats this as a brand-new payment.', panel: P([], [PAY()], 1) },
+      { from: BANK, to: API, text: 'OK, charged', kind: 'err', title: 'Customer charged twice', caption: '<b>₹998 taken for a ₹499 order.</b> This is the bug the Idempotency-Key exists to prevent.', panel: P([], [PAY(), PAY('bad')], 2) }
+    ] },
+    newkey: { label: 'New key, same order', participants: names, steps: [
+      { from: C, to: API, text: 'POST /payments  Idempotency-Key: K1  order-42 ₹499', kind: 'req', title: 'First attempt', caption: 'A normal payment goes through (details omitted).', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) },
+      { from: C, to: C, text: 'App restarted and lost K1. It generates a new key K2.', kind: 'note', title: 'Client bug', caption: 'Clients are not perfect. Suppose the key was lost, and the retry now has a different key.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) },
+      { from: C, to: API, text: 'POST /payments  Idempotency-Key: K2  order-42 ₹499', kind: 'req', title: 'Retry with a different key', caption: 'To the idempotency table, K2 looks like a brand-new request.', panel: P([I('K1', 'DONE', '200 CHARGED'), I('K2', 'IN_PROGRESS', null, 'hi')], [PAY()], 1) },
+      { from: API, to: DB, text: 'SELECT payment WHERE order_id = order-42', kind: 'req', title: 'Second guard: one payment per order', caption: 'Before calling the bank, the API checks the payments table. The primary key is the <b>order id</b>, so an order can only ever be charged once.', panel: P([I('K1', 'DONE', '200 CHARGED'), I('K2', 'IN_PROGRESS')], [PAY('hi')], 1) },
+      { from: DB, to: API, text: 'found: order-42 already charged ₹499', kind: 'warn', title: 'Already paid', caption: 'Same amount, so this is clearly a retry.', panel: P([I('K1', 'DONE', '200 CHARGED'), I('K2', 'IN_PROGRESS')], [PAY()], 1) },
+      { from: API, to: C, text: '200 CHARGED  (no bank call)', kind: 'ok', title: 'Safe even without the key', caption: 'Two independent guards: the key (catches normal retries) and the unique order row (catches client mistakes). The bank was still called only once.', panel: P([I('K1', 'DONE', '200 CHARGED'), I('K2', 'DONE', '200 CHARGED')], [PAY()], 1) }
+    ] },
+    race: { label: 'Two retries at once', participants: names, steps: [
+      { from: C, to: API, text: 'Request R1: POST /payments key K1', kind: 'req', title: 'Impatient client', caption: 'The client retries before the first request has finished, so two requests carry the same key at the same time.', panel: P([], [], 0) },
+      { from: C, to: API, text: 'Request R2: POST /payments key K1', kind: 'req', title: 'Second request arrives', caption: 'Both are now inside the server.', panel: P([], [], 0) },
+      { from: API, to: DB, text: 'R1: INSERT K1 → 1 row (winner)', kind: 'ok', title: 'The database picks one winner', caption: 'Two inserts of the same key cannot both succeed. R1 gets there first.', panel: P([I('K1', 'IN_PROGRESS', null, 'hi')], [], 0) },
+      { from: API, to: DB, text: 'R2: INSERT K1 → conflict', kind: 'warn', title: 'R2 loses', caption: 'R2 sees the key exists and is still IN_PROGRESS.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: API, to: C, text: 'R2 → 409 "still processing, retry shortly"', kind: 'warn', title: 'R2 is told to wait', caption: 'R2 does <b>not</b> call the bank. It answers 409 so the client knows the original is in flight.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: API, to: BANK, text: 'R1: charge ₹499', kind: 'req', title: 'R1 does the work', caption: 'Only the winner talks to the bank.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: BANK, to: API, text: 'OK, charged', kind: 'ok', title: 'Charged once', caption: '', panel: P([I('K1', 'IN_PROGRESS')], [], 1) },
+      { from: API, to: DB, text: 'R1: save payment + answer for K1', kind: 'req', title: 'Store the answer', caption: '', panel: P([I('K1', 'DONE', '200 CHARGED', 'hi')], [PAY('hi')], 1) },
+      { from: API, to: C, text: 'R1 → 200 CHARGED', kind: 'ok', title: 'R1 answers', caption: 'A later retry of R2 would now get the stored 200 immediately. The test <code>twentyConcurrentRetriesWithSameKey_oneCharge</code> does this with 20 threads: exactly one charge.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) }
+    ] },
+    transient: { label: 'Bank hiccup (not cached)', participants: names, steps: [
+      { from: C, to: API, text: 'POST /payments  key K1  order-42 ₹499', kind: 'req', title: 'Payment attempt', caption: 'Key claimed as before (details omitted).', panel: P([I('K1', 'IN_PROGRESS', null, 'hi')], [], 0) },
+      { from: API, to: BANK, text: 'charge ₹499', kind: 'req', title: 'Ask the bank', caption: '', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: BANK, to: API, text: '503 bank error / timeout', kind: 'err', title: 'The bank has a bad moment', caption: 'The mock bank fails randomly on purpose. No money moved.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: API, to: DB, text: 'DELETE key K1  (do not remember failures)', kind: 'warn', title: 'Do NOT store a temporary failure', caption: 'If a 503 were stored under K1, every retry would replay the error forever. Temporary failures are forgotten so the same key can try again.', panel: P([], [], 0) },
+      { from: API, to: C, text: '503 GATEWAY_ERROR (try again)', kind: 'err', title: 'Client is told to retry', caption: '', panel: P([], [], 0) },
+      { from: C, to: API, text: 'Retry: same key K1', kind: 'req', title: 'Retry with the same key', caption: 'Safe, because nothing was charged.', panel: P([I('K1', 'IN_PROGRESS', null, 'hi')], [], 0) },
+      { from: API, to: BANK, text: 'charge ₹499 → OK', kind: 'ok', title: 'Bank is fine now', caption: '', panel: P([I('K1', 'IN_PROGRESS')], [], 1) },
+      { from: API, to: C, text: '200 CHARGED', kind: 'ok', title: 'Done', caption: 'The Order service uses the same trick with a deterministic key (<code>pay-&lt;orderId&gt;</code>), so its automatic retries are always safe.', panel: P([I('K1', 'DONE', '200 CHARGED')], [PAY()], 1) }
+    ] },
+    declined: { label: 'Card declined (final)', participants: names, steps: [
+      { from: C, to: API, text: 'POST /payments  key K1  order-42 ₹499', kind: 'req', title: 'Payment attempt', caption: '', panel: P([I('K1', 'IN_PROGRESS', null, 'hi')], [], 0) },
+      { from: API, to: BANK, text: 'charge ₹499', kind: 'req', title: 'Ask the bank', caption: 'Same flow as before up to this point.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: BANK, to: API, text: 'DECLINED (insufficient funds)', kind: 'err', title: 'A final answer', caption: 'A decline is not a glitch. Asking again will not change it.', panel: P([I('K1', 'IN_PROGRESS')], [], 0) },
+      { from: API, to: DB, text: 'store answer for K1: 402 CARD_DECLINED', kind: 'req', title: 'Final answers ARE stored', caption: 'Unlike a bank outage, a decline is cached under the key.', panel: P([I('K1', 'DONE', '402 DECLINED', 'hi')], [], 0) },
+      { from: API, to: C, text: '402 CARD_DECLINED', kind: 'err', title: 'The customer is told', caption: 'The client shows "card declined" and stops.', panel: P([I('K1', 'DONE', '402 DECLINED')], [], 0) },
+      { from: C, to: API, text: 'Retry key K1 (even after funds arrive)', kind: 'req', title: 'Same key again', caption: 'Even if the customer tops up their account, K1 still means "that earlier attempt".', panel: P([I('K1', 'DONE', '402 DECLINED')], [], 0) },
+      { from: API, to: C, text: '402 CARD_DECLINED (replayed)', kind: 'warn', title: 'Same answer', caption: 'A new attempt needs a <b>new key</b>. That is the contract: one key = one attempt = one answer.', panel: P([I('K1', 'DONE', '402 DECLINED')], [], 0) }
+    ] }
+  };
+  Anim.sequencePage({ root: document.getElementById('app'), scenarios: scenarios, order: ['lost', 'nokey', 'newkey', 'race', 'transient', 'declined'] });
+})();
+</script>
+</body>
+</html>
