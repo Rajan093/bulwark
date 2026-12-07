@@ -1,9 +1,11 @@
 # CI: service tests against a real Postgres, then the whole stack end to end.
-# NOTE: this workflow was written and its steps run locally, but it has not yet run on GitHub.
 name: ci
 on:
-  push: { branches: [main] }
+  push:
+    branches: [main]
+    paths-ignore: ['**/*.md', 'docs/**', 'evals/results/**', 'load-tests/results/**']   # documentation-only changes do not need a 15-minute pipeline
   pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', 'evals/results/**', 'load-tests/results/**']
 
 jobs:
   service-tests:

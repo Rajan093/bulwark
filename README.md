@@ -1,5 +1,7 @@
 # Bulwark
 
+[![ci](https://github.com/Rajan093/bulwark/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Rajan093/bulwark/actions/workflows/ci.yml)
+
 *Saga-coordinated microservices with idempotent payments, no overselling, and an LLM support agent whose safety rules live in code.*
 
 An order-management backend built around the parts of e-commerce that are hard to get right: **placing an order across services that each own their data, never charging twice, never overselling, and recovering by itself when a dependency dies.** A support agent cancels and refunds orders through these same services, with the rules enforced in code rather than in a prompt (see [The support agent](#the-support-agent)).
