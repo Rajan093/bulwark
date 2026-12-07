@@ -61,16 +61,16 @@ jobs:
           done
           ./scripts/seed-demo.sh
       - name: End-to-end checks through the gateway (includes killing Payment and Order)
-        run: ./scripts/e2e.sh
+        run: ./scripts/ci-step.sh e2e ./scripts/e2e.sh
       - uses: actions/setup-node@v4
         with: { node-version: "20" }
       - name: The demo console, driven in jsdom (logs in, orders, chats, approves, hits the rate limits)
         working-directory: frontend
-        run: npm install --no-audit --no-fund && npm test
+        run: ../scripts/ci-step.sh console sh -c 'npm install --no-audit --no-fund && npm test'
       - name: Agent eval, rule-based bot (fails on any wrong action or harness error)
-        run: python3 evals/run_eval.py --label ci
+        run: ./scripts/ci-step.sh eval python3 evals/run_eval.py --label ci
       - name: Fault-injection smoke (6 rounds)
-        run: bash scripts/chaos-suite.sh 6 1
+        run: ./scripts/ci-step.sh chaos bash scripts/chaos-suite.sh 6 1
       - name: Keep the evidence
         if: always()
         uses: actions/upload-artifact@v4
