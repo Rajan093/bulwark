@@ -34,6 +34,10 @@ wait_status() { # orderId token wantedStatus timeoutSeconds
 }
 
 echo "== setup"
+# The Order service has no host port, so wait for it THROUGH the gateway (the products route is served by Order). On a slow machine
+# or straight after `docker compose up`, starting the checks earlier just measures how long the stack takes to boot.
+for _ in $(seq 1 90); do [ "$(curl -s -o /dev/null -w '%{http_code}' "$G/api/products")" = 200 ] && break; sleep 2; done
+[ "$(curl -s -o /dev/null -w '%{http_code}' "$G/api/products")" = 200 ] || { echo "the stack is not ready: GET /api/products through the gateway is not answering 200"; exit 2; }
 ALICE=$(login alice@shop.test); BOB=$(login bob@shop.test); ADMIN=$(login admin@shop.test)
 [ -n "$ALICE" ] && [ -n "$BOB" ] && [ -n "$ADMIN" ] || { echo "login failed; is the stack up and seeded (scripts/seed-demo.sh)?"; exit 2; }
 A=(-H "Authorization: Bearer $ALICE"); B=(-H "Authorization: Bearer $BOB"); AD=(-H "Authorization: Bearer $ADMIN")

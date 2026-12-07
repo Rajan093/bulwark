@@ -56,7 +56,7 @@ jobs:
           docker compose up -d --build
           for i in $(seq 1 100); do
             curl -sf localhost:8000/actuator/health && curl -sf localhost:8085/actuator/health && curl -sf localhost:8082/actuator/health \
-              && curl -sf localhost:8081/actuator/health && curl -sf localhost:8083/actuator/health && curl -sf localhost:8090/actuator/health && curl -sf localhost:8088/ && break
+              && curl -sf localhost:8081/actuator/health && curl -sf localhost:8083/actuator/health && curl -sf localhost:8090/actuator/health && curl -sf localhost:8088/ && curl -sf localhost:8000/api/products >/dev/null && break
             sleep 3
           done
           ./scripts/seed-demo.sh
