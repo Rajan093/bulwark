@@ -101,6 +101,7 @@ services:
       KAFKA_BOOTSTRAP: kafka:29092
       INVENTORY_URL: http://inventory-service:8081
       PAYMENT_URL: http://payment-service:8082
+      RECOVERY_ENABLED: ${RECOVERY_ENABLED:-true}      # set to false to see why the recovery job matters: an order stuck in COMPENSATION_PENDING then stays stuck
       JWKS_URI: http://auth-service:8090/.well-known/jwks.json
       AUTH_ISSUER: http://auth-service:8090
     depends_on:

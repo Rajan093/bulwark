@@ -25,3 +25,6 @@ load-tests/results/*.kept
 
 # personal planning notes, kept local
 idea.md
+
+# personal study course: kept on the owner's machine only
+learn/
