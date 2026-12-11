@@ -31,6 +31,18 @@ spring:
                 redis-rate-limiter.replenishRate: 50
                 redis-rate-limiter.burstCapacity: 100
                 key-resolver: "#{@ipKeyResolver}"
+        # Stock counts for the shop window. ONLY a GET of the list is routed: reservations and the PUT that sets stock
+        # stay internal (a POST/PUT here matches no route, and SecurityConfig only lets GET through without a token).
+        - id: stock
+          uri: ${INVENTORY_URL:http://localhost:8081}
+          predicates: [ "Path=/api/stock", "Method=GET" ]
+          filters:
+            - SetPath=/inventory/stock
+            - name: RequestRateLimiter
+              args:
+                redis-rate-limiter.replenishRate: 50
+                redis-rate-limiter.burstCapacity: 100
+                key-resolver: "#{@ipKeyResolver}"
         # Everything below needs a valid JWT (enforced by SecurityConfig). Limit is per USER, not per IP.
         - id: orders
           uri: ${ORDER_URL:http://localhost:8080}

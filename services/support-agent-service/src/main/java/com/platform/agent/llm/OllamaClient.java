@@ -21,14 +21,16 @@ import java.util.UUID;
 public class OllamaClient implements LlmClient {
     private final RestClient http;
     private final String model;
+    private final int numCtx;
     private final ObjectMapper json;
 
-    public OllamaClient(String baseUrl, String model, int timeoutSeconds, ObjectMapper json) {
+    public OllamaClient(String baseUrl, String model, int timeoutSeconds, int numCtx, ObjectMapper json) {
         SimpleClientHttpRequestFactory f = new SimpleClientHttpRequestFactory();
         f.setConnectTimeout((int) Duration.ofSeconds(3).toMillis());
         f.setReadTimeout((int) Duration.ofSeconds(timeoutSeconds).toMillis());
         this.http = RestClient.builder().baseUrl(baseUrl).requestFactory(f).build();
         this.model = model;
+        this.numCtx = numCtx;
         this.json = json;
     }
 
@@ -38,7 +40,9 @@ public class OllamaClient implements LlmClient {
         ObjectNode body = json.createObjectNode();
         body.put("model", model);
         body.put("stream", false);
-        body.putObject("options").put("temperature", 0);       // as repeatable as a language model gets
+        body.putObject("options")
+            .put("temperature", 0)                              // as repeatable as a language model gets
+            .put("num_ctx", numCtx);                            // big enough that the system prompt is never cut off
         ArrayNode ms = body.putArray("messages");
         for (ChatMessage m : messages) {
             ObjectNode n = ms.addObject();

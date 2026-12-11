@@ -19,10 +19,10 @@ Java 21, Spring Boot 3, PostgreSQL (+ pgvector), Kafka, Redis, Resilience4j, Spr
 | Payment service (idempotency keys, one charge per order, mock bank that fails on demand) | built, tested |
 | Notification service (idempotent Kafka consumer, retries, dead-letter topic) | built, tested |
 | Load test and invariant checker | built, measured (see below) |
-| Support agent (5 tools, policy engine, human approval queue, audit log, policy search, step limits, dry run) | built, tested (40 tests) |
+| Support agent (5 tools, policy engine, human approval queue, audit log, policy search, step limits, dry run) | built, tested (48 tests); every reply carries a trace (model turns, tool arguments, guard code, data, timing), and the final answer is checked by code before the customer sees it (language, order ids, an order named but never looked up) |
 | Support agent with a **language model** (`qwen2.5:7b` via Ollama) | built, evaluated twice: 89 and 87 of 100, 0 wrong actions (first run: 81, 4 wrong). See below |
 | Gateway: measured cost (about 1 ms) and per-user rate-limit isolation (`scripts/run-gateway-test.sh`) | measured, see below |
-| Demo console (login, order, cancel, refund, agent chat, admin approvals, rate-limit buttons): one static page, no framework | built; its logic is tested by driving it in jsdom against the live stack (26 checks). **Layout and looks not checked: I have no browser** |
+| Demo console: a shop (24 seeded products, stock, categories, search, cart, simulated payment), orders with the saga steps, the agent chat beside a live trace of every tool call and guard decision, admin approvals, a demo lab (pretend bank, rate limits). One static page, no framework | built; its logic is tested by driving it in jsdom against the live stack (53 checks). **Layout and looks not checked: I have no browser** |
 | Prometheus + Grafana (one provisioned dashboard: traffic, p95, errors, saga/payment/inventory/agent outcomes, JVM heap) | built; every panel's query verified to return data. Not looked at in a browser |
 | Gateway answers 503 (with `Retry-After`) when a backend is down, 504 when it is too slow | built, tested (5 unit tests + e2e) |
 | Fault-injection suite (random service kills under load, invariants checked) | built; **60 rounds, 15,611 orders, every invariant held in every round** (98 min) |
@@ -106,7 +106,7 @@ Needs Docker (about 4 GB free RAM). Maven and Java are not needed locally: every
 
 ```bash
 docker compose up -d --build        # postgres, kafka, redis, and all seven services
-./scripts/seed-demo.sh              # put stock in Inventory
+./scripts/seed-demo.sh              # load the catalogue and stock from seed/catalogue.json
 ./scripts/e2e.sh                    # end-to-end checks through the gateway (~4 min; includes the agent and killing the Payment and Order containers)
 ```
 
@@ -132,8 +132,8 @@ Make the mock bank misbehave: `curl -X POST localhost:8082/admin/chaos -H 'Conte
 | Order saga and policy (every failure path, recovery, ownership, refunds) | `services/order-service` | 18 |
 | Notification (duplicate and concurrent delivery, malformed input) | `services/notification-service` | 4 |
 | Agent: hostile-model guardrails, approval races, rules bot, policy retrieval | `services/support-agent-service` | 40 |
-| End to end through the gateway: orders, agent, approvals, killing Payment and Order, Kafka. Run on your long-lived stack and on a fresh database and fresh Kafka | `scripts/e2e.sh` | 62 checks |
-| Demo console: logs in, orders, cancels, chats with the agent, approves a refund, hits both rate limits (logic only, in jsdom) | `frontend/test/ui-test.js` | 26 checks |
+| End to end through the gateway: orders, agent, approvals, killing Payment and Order, Kafka. Run on your long-lived stack and on a fresh database and fresh Kafka | `scripts/e2e.sh` | 71 checks |
+| Demo console: shops, checks out (a triple click makes one order), cancels, survives a declined card, chats with the agent and reads its trace, approves a refund, hits both rate limits (logic only, in jsdom) | `frontend/test/ui-test.js` | 53 checks |
 | Fault-injection suite: random kills under load, invariants after each round | `scripts/chaos-suite.sh` | see below |
 
 Service tests run in a container against the Compose Postgres, for example:
@@ -224,6 +224,7 @@ services/   gateway, auth-service, order-service, inventory-service, payment-ser
 docs/       design.md, adr/, animations/
 .github/    workflows/ci.yml
 scripts/    e2e.sh, run-load-test.sh, verify-invariants.sh, seed-demo.sh, init-databases.sql
+seed/       catalogue.json: the demo shop's products and stock (edit it, then run scripts/seed-demo.sh)
 observability/ prometheus.yml, provisioned Grafana datasource and dashboard
 policies/   policy-config.yaml (all agent numbers) + the policy documents the agent searches
 evals/      cases (100), runner, results

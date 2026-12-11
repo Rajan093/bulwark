@@ -30,3 +30,6 @@ agent:
       base-url: ${OLLAMA_URL:http://host.docker.internal:11434}
       model: ${OLLAMA_MODEL:qwen2.5:7b}
       timeout-seconds: ${OLLAMA_TIMEOUT_SECONDS:120}
+      # Ollama's default window is 4096 tokens and it silently drops the OLDEST text when a conversation is longer:
+      # that is the system prompt, so the model forgot its rules (and answered in Chinese). qwen2.5 supports 32768.
+      num-ctx: ${OLLAMA_NUM_CTX:16384}

@@ -3,94 +3,126 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Order platform console</title>
-<link rel="stylesheet" href="style.css">
+<title>Bulwark · demo shop</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
-<header>
-  <h1>Order platform console</h1>
-  <div id="session" hidden><span id="who"></span> <button id="logout" class="ghost">Log out</button></div>
+<header class="top">
+  <div class="brand"><span class="logo" aria-hidden="true">B</span><div><b>Bulwark</b></div></div>
+  <nav id="tabs" role="tablist" hidden>
+    <button data-tab="shop" class="active" role="tab">Shop</button>
+    <button data-tab="agent" role="tab">Support agent</button>
+    <button data-tab="admin" role="tab" id="adminTab" hidden>Admin</button>
+    <button data-tab="lab" role="tab">Demo lab</button>
+  </nav>
+  <div id="session" hidden><span id="who" class="who"></span><button id="logout" class="ghost small">Log out</button></div>
 </header>
 
 <main>
-  <section id="login" class="card">
-    <h2>Log in</h2>
-    <p class="muted">Demo accounts (password <code>password123</code>): a customer, another customer, and an admin.</p>
-    <form id="loginForm">
-      <label>Account
-        <select id="email">
-          <option>alice@shop.test</option>
-          <option>bob@shop.test</option>
-          <option>admin@shop.test</option>
-        </select>
-      </label>
-      <label>Password <input id="password" type="password" value="password123" autocomplete="current-password"></label>
-      <button type="submit">Log in</button>
-    </form>
-    <p id="loginMsg" class="err" role="alert"></p>
+  <!-- ======================================================================= login -->
+  <section id="login" class="login">
+    <div class="card">
+      <h2>Log in</h2>
+      <p class="muted">Demo accounts, all with the password <code>password123</code>.</p>
+      <div class="row" id="quickLogin">
+        <button type="button" class="ghost" data-user="alice@shop.test">Alice <small>customer</small></button>
+        <button type="button" class="ghost" data-user="bob@shop.test">Bob <small>customer</small></button>
+        <button type="button" class="ghost" data-user="admin@shop.test">Admin <small>approves refunds</small></button>
+      </div>
+      <form id="loginForm">
+        <label>Email <input id="email" type="email" value="alice@shop.test" autocomplete="username" required></label>
+        <label>Password <input id="password" type="password" value="password123" autocomplete="current-password" required></label>
+        <button type="submit" id="loginBtn">Log in</button>
+      </form>
+      <p id="loginMsg" class="err" role="alert"></p>
+    </div>
   </section>
 
   <div id="app" hidden>
-    <nav id="tabs" role="tablist">
-      <button data-tab="orders" class="active" role="tab">Orders</button>
-      <button data-tab="agent" role="tab">Support agent</button>
-      <button data-tab="admin" role="tab" id="adminTab" hidden>Admin</button>
-      <button data-tab="limits" role="tab">Try the limits</button>
-    </nav>
-
-    <section id="tab-orders" class="tab">
-      <div class="card">
-        <h2>Pretend bank <span class="muted">(demo switch)</span></h2>
-        <p class="muted">Changes how the mock bank behaves, so you can watch the order saga cope.</p>
-        <div class="row">
-          <button data-bank="healthy" class="ghost">Healthy</button>
-          <button data-bank="decline" class="ghost">Declines every card</button>
-          <button data-bank="down" class="ghost">Bank is down</button>
-          <span id="bankMsg" class="muted"></span>
-        </div>
-      </div>
-      <div class="card">
-        <h2>Products</h2>
-        <table id="products"><thead><tr><th>Id</th><th>Name</th><th class="num">Price (₹)</th><th>Qty</th><th></th></tr></thead><tbody></tbody></table>
-      </div>
-      <div class="card">
-        <div class="row between"><h2>My orders</h2><button id="reloadOrders" class="ghost">Reload</button></div>
-        <table id="orders"><thead><tr><th>Id</th><th>Status</th><th class="num">Total (₹)</th><th>Actions</th></tr></thead><tbody></tbody></table>
-        <div id="detail" class="detail" hidden></div>
-      </div>
-    </section>
-
-    <section id="tab-agent" class="tab" hidden>
-      <div class="card">
-        <div class="row between">
-          <h2>Support agent</h2>
-          <div class="row">
-            <label class="inline"><input type="checkbox" id="dryRun"> dry run (change nothing)</label>
-            <button id="newConv" class="ghost">New conversation</button>
+    <!-- ===================================================================== shop -->
+    <section id="tab-shop" class="tab">
+      <div id="bankBanner" class="banner" hidden></div>
+      <div class="shop">
+        <div class="catalogue">
+          <div class="toolbar">
+            <input id="search" type="search" placeholder="Search products" aria-label="Search products" autocomplete="off">
+            <div id="cats" class="cats" role="group" aria-label="Category"></div>
           </div>
+          <div id="products" class="grid" aria-live="polite"></div>
         </div>
-        <p class="muted">Under each reply, the chips show the tools the model asked for and what the code decided. Try the examples, or paste an order id.</p>
-        <div class="row" id="examples"></div>
-        <div id="chat" class="chat" aria-live="polite"></div>
-        <form id="chatForm" class="row">
-          <input id="chatInput" type="text" maxlength="2000" placeholder="Ask about an order, a refund, or a policy…" autocomplete="off">
-          <button type="submit" id="chatSend">Send</button>
-        </form>
+
+        <aside class="side">
+          <div class="card" id="cartCard">
+            <div class="row between"><h2>Cart</h2><span id="cartCount" class="muted"></span></div>
+            <ul id="cart" class="cart"></ul>
+            <div class="row between total"><span>Total</span><b id="cartTotal">₹0</b></div>
+            <button id="checkout" class="wide" disabled>Place order</button>
+            <p class="paynote"><b>Simulated payment.</b> No real money.</p>
+          </div>
+
+          <div class="card">
+            <div class="row between"><h2>My orders</h2><button id="reloadOrders" class="ghost small">Reload</button></div>
+            <ul id="orders" class="orders"></ul>
+          </div>
+        </aside>
       </div>
     </section>
 
+    <!-- ===================================================================== agent -->
+    <section id="tab-agent" class="tab" hidden>
+      <div class="agent">
+        <div class="card chatcard">
+          <div class="row between">
+            <h2>Support agent</h2>
+            <div class="row">
+              <label class="inline" title="The agent decides as usual, but no cancel or refund is actually carried out"><input type="checkbox" id="dryRun"> Dry run</label>
+              <button id="newConv" class="ghost small">New conversation</button>
+            </div>
+          </div>
+          <div class="row" id="examples"></div>
+          <div id="chat" class="chat" aria-live="polite"></div>
+          <form id="chatForm" class="row chatform">
+            <input id="chatInput" type="text" maxlength="2000" placeholder="Ask about an order, a refund, or a policy…" autocomplete="off">
+            <button type="submit" id="chatSend">Send</button>
+          </form>
+        </div>
+
+        <div class="card tracecard">
+          <div class="row between"><h2>Behind the scenes</h2><span id="traceWhich" class="muted"></span></div>
+          <p class="muted">The model only <b>proposes</b> tool calls. Code checks each one before anything happens, and records it in the audit log.</p>
+          <div id="trace" class="trace"><p class="muted empty">Send a message and each tool call will appear here: the arguments the model chose, which guard ruled on it, and what came back.</p></div>
+          <details class="guards">
+            <summary>The guards, in order</summary>
+            <ol>
+              <li><b>Known tool, valid arguments.</b> An unknown tool or a malformed id or amount is refused (<code>UNKNOWN_TOOL</code>, <code>INVALID_ARGUMENT</code>, <code>INVALID_AMOUNT</code>).</li>
+              <li><b>You named the order.</b> The agent may only act on an order id that you typed yourself, so the model cannot pick one (<code>INVALID_ARGUMENT</code>, with a note telling the model to ask you).</li>
+              <li><b>It is your order.</b> Looked up with your own token, then checked again. Someone else's order looks exactly like a missing one (<code>NOT_FOUND</code>).</li>
+              <li><b>The refund rules.</b> Delivered, within 30 days, no more than was paid (<code>NOT_DELIVERED</code>, <code>RETURN_WINDOW_EXPIRED</code>, <code>REFUND_EXCEEDS_ORDER_TOTAL</code>).</li>
+              <li><b>A person above ₹5,000.</b> Bigger refunds wait in the admin queue (<code>NEEDS_APPROVAL</code>).</li>
+              <li><b>The answer itself.</b> Before you see a reply, code rejects one in another language, or one that mentions an order id no tool returned and you never typed. The model gets one chance to rewrite it.</li>
+              <li><b>Budgets.</b> At most 6 model turns per message and 20 actions per conversation (<code>TOOL_BUDGET_EXHAUSTED</code>).</li>
+            </ol>
+          </details>
+          <button id="auditBtn" class="ghost small" hidden>Show the stored audit log for this conversation</button>
+          <div id="audit" class="audit" hidden></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== admin -->
     <section id="tab-admin" class="tab" hidden>
       <div class="card">
         <div class="row between"><h2>Refund approvals</h2>
-          <div class="row"><select id="apprStatus"><option>PENDING</option><option>APPROVED</option><option>REJECTED</option><option>FAILED</option></select><button id="reloadAppr" class="ghost">Reload</button></div></div>
-        <p class="muted">Refunds above the limit wait here for a person. Approving runs the refund once, with your admin identity.</p>
-        <table id="approvals"><thead><tr><th>Request</th><th>Order</th><th class="num">Amount (₹)</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+          <div class="row"><select id="apprStatus" aria-label="Show requests with status"><option>PENDING</option><option>APPROVED</option><option>REJECTED</option><option>FAILED</option></select><button id="reloadAppr" class="ghost small">Reload</button></div></div>
+        <p class="muted">Refunds above ₹5,000 wait here for a person. Approving runs the refund once, under your admin identity.</p>
+        <div class="tablewrap"><table id="approvals"><thead><tr><th>Request</th><th>Order</th><th class="num">Amount</th><th>Reason</th><th>Status</th><th></th></tr></thead><tbody></tbody></table></div>
       </div>
       <div class="card">
         <h2>Warehouse and carrier (stand-ins)</h2>
-        <p class="muted">Move any order along so it can be refunded: ship it, then mark it delivered some days ago.</p>
+        <p class="muted">Refunds need a delivered order. Move any order along: ship it, then mark it delivered some days ago (more than 30 puts it outside the return window).</p>
         <form id="lifecycle" class="row">
-          <input id="lcOrder" placeholder="order id, e.g. ord-1a2b3c4d-5e6f" size="30">
+          <input id="lcOrder" placeholder="order id, e.g. ord-1a2b3c4d-5e6f" size="30" aria-label="Order id">
           <button type="button" data-lc="ship" class="ghost">Ship</button>
           <label class="inline">delivered <input id="lcDays" type="number" min="0" max="400" value="2" class="days"> days ago</label>
           <button type="button" data-lc="deliver" class="ghost">Deliver</button>
@@ -99,25 +131,38 @@
       </div>
     </section>
 
-    <section id="tab-limits" class="tab" hidden>
-      <div class="card">
-        <h2>Rate limit: your own account</h2>
-        <p class="muted">Sends 80 requests at once to <code>GET /api/orders</code>. Each logged-in user has a bucket of 40 that refills at 20 per second, so the first ~40 pass and the rest get <b>429</b>. Other users are not affected. For a second or two this page itself will be throttled too.</p>
-        <button id="hammerUser">Send 80 requests</button> <span id="userOut" class="muted"></span>
-      </div>
-      <div class="card">
-        <h2>Rate limit: password guessing</h2>
-        <p class="muted">Sends 25 wrong-password logins at once. The login limit is per IP address (bucket of 10, refilling 2 per second), so ~10 get <b>401</b> (wrong password) and the rest get <b>429</b> before any password is even checked.</p>
-        <button id="hammerLogin">Send 25 bad logins</button> <span id="loginOut" class="muted"></span>
-      </div>
-      <div class="card">
-        <h2>Backend down</h2>
-        <p class="muted">From a terminal run <code>docker compose stop order-service</code>, then reload the orders list: the gateway answers <b>503</b> with "nothing was changed", not a bare 500. Start it again with <code>docker compose start order-service</code>.</p>
+    <!-- ===================================================================== demo lab -->
+    <section id="tab-lab" class="tab" hidden>
+      <div class="labgrid">
+        <div class="card">
+          <h2>Pretend bank</h2>
+          <p class="muted">There is no real payment provider: the payment service talks to this pretend bank. Change how it behaves and watch the order saga cope. <b>Demo only:</b> this switch has no login, so it must never be exposed publicly.</p>
+          <div class="row">
+            <button data-bank="healthy" class="ghost">Healthy</button>
+            <button data-bank="decline" class="ghost">Declines every card</button>
+            <button data-bank="down" class="ghost">Bank is down</button>
+          </div>
+          <p id="bankMsg" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>Rate limit: your own account</h2>
+          <p class="muted">Sends 80 requests at once to <code>GET /api/orders</code>. Each user has a bucket of 40 that refills at 20 per second, so about 40 pass and the rest get <b>429</b>. Other users are not affected.</p>
+          <button id="hammerUser">Send 80 requests</button> <span id="userOut" class="muted"></span>
+        </div>
+        <div class="card">
+          <h2>Rate limit: password guessing</h2>
+          <p class="muted">Sends 25 wrong-password logins at once. The login limit is per address (bucket of 10, refilling 2 per second), so about 10 get <b>401</b> and the rest get <b>429</b> before any password is checked.</p>
+          <button id="hammerLogin">Send 25 bad logins</button> <span id="loginOut" class="muted"></span>
+        </div>
+        <div class="card">
+          <h2>A service goes down</h2>
+          <p class="muted">In a terminal run <code>docker compose stop order-service</code>, then reload your orders: the gateway answers <b>503</b> and says nothing was changed. Bring it back with <code>docker compose start order-service</code>.</p>
+        </div>
       </div>
     </section>
   </div>
 </main>
-<div id="toast" role="status" hidden></div>
-<script src="app.js"></script>
+<div id="toast" role="status" hidden><span id="toastText"></span><button id="toastClose" class="x" aria-label="Dismiss">×</button></div>
+<script src="app.js?v=4"></script>
 </body>
 </html>

@@ -15,11 +15,12 @@ public class LlmConfig {
                         @Value("${agent.llm.ollama.base-url}") String ollamaUrl,
                         @Value("${agent.llm.ollama.model}") String ollamaModel,
                         @Value("${agent.llm.ollama.timeout-seconds}") int ollamaTimeout,
+                        @Value("${agent.llm.ollama.num-ctx:16384}") int ollamaNumCtx,
                         ObjectMapper mapper) {
         List<LlmClient> providers = new ArrayList<>();
         for (String name : chain.split(",")) {
             switch (name.trim()) {
-                case "ollama" -> providers.add(new OllamaClient(ollamaUrl, ollamaModel, ollamaTimeout, mapper));
+                case "ollama" -> providers.add(new OllamaClient(ollamaUrl, ollamaModel, ollamaTimeout, ollamaNumCtx, mapper));
                 case "scripted" -> providers.add(new ScriptedLlm(mapper));
                 case "" -> { }
                 default -> throw new IllegalArgumentException("unknown llm provider '" + name + "' (use ollama, scripted)");

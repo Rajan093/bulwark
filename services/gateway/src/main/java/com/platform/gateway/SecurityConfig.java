@@ -35,6 +35,7 @@ public class SecurityConfig {
         http.csrf(ServerHttpSecurity.CsrfSpec::disable)          // stateless bearer-token API: no cookies, so no CSRF surface
             .authorizeExchange(a -> a
                 .pathMatchers("/api/auth/**", "/api/products/**", "/actuator/health", "/actuator/prometheus").permitAll()
+                .pathMatchers(org.springframework.http.HttpMethod.GET, "/api/stock").permitAll()
                 .pathMatchers("/api/admin/**").hasRole("ADMIN")
                 .anyExchange().authenticated())
             .oauth2ResourceServer(o -> o.jwt(j -> j.jwtAuthenticationConverter(rolesConverter())));

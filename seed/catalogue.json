@@ -1,0 +1,34 @@
+{
+  "_readme": [
+    "The demo shop's catalogue. Edit this file, then run ./scripts/seed-demo.sh to load it (safe to re-run: it updates in place).",
+    "id: letters, digits and '-'. price: rupees. category: lower-case words joined by '-'. stock: units available right now.",
+    "Running the seed RESETS each listed product's stock to the number here. Products removed from this file are NOT deleted.",
+    "Keep p-1 to p-10 as they are: the end-to-end checks, the fault-injection suite and the agent eval rely on their ids, prices and stock."
+  ],
+  "products": [
+    { "id": "p-1",  "name": "Wireless Mouse",              "price": 799,   "category": "accessories", "stock": 100, "description": "Quiet clicks, 18-month battery, works on glass." },
+    { "id": "p-2",  "name": "Mechanical Keyboard",         "price": 3499,  "category": "accessories", "stock": 100, "description": "Tactile brown switches, aluminium frame, USB-C." },
+    { "id": "p-3",  "name": "USB-C Hub",                   "price": 1299,  "category": "accessories", "stock": 100, "description": "Seven ports: HDMI 4K, SD card, 100 W pass-through charging." },
+    { "id": "p-4",  "name": "Laptop Stand",                "price": 1899,  "category": "accessories", "stock": 100, "description": "Folding aluminium stand, six height settings." },
+    { "id": "p-5",  "name": "Noise-Cancelling Headphones", "price": 8999,  "category": "audio",       "stock": 5,   "description": "Over-ear, 30-hour battery. Scarce on purpose: try to oversell it." },
+    { "id": "p-6",  "name": "HD Webcam",                   "price": 2499,  "category": "electronics", "stock": 100, "description": "1080p at 60 fps with a privacy shutter." },
+    { "id": "p-7",  "name": "27-inch Monitor",             "price": 14999, "category": "electronics", "stock": 20,  "description": "QHD IPS panel, 75 Hz. Above the auto-refund limit: refunds need a person." },
+    { "id": "p-8",  "name": "Phone Case",                  "price": 399,   "category": "accessories", "stock": 100, "description": "Slim, shock-absorbing corners." },
+    { "id": "p-9",  "name": "Smart Watch",                 "price": 6999,  "category": "wearables",   "stock": 100, "description": "Heart rate, sleep tracking, seven-day battery." },
+    { "id": "p-10", "name": "Laptop Backpack",             "price": 1599,  "category": "bags",        "stock": 100, "description": "Fits 15.6-inch laptops, water-resistant." },
+    { "id": "p-11", "name": "Bluetooth Speaker",           "price": 2999,  "category": "audio",       "stock": 60,  "description": "Splash-proof, 12 hours of playback." },
+    { "id": "p-12", "name": "Wireless Earbuds",            "price": 4499,  "category": "audio",       "stock": 3,   "description": "Active noise cancelling, charging case. Only a few left." },
+    { "id": "p-13", "name": "Portable SSD 1 TB",           "price": 6499,  "category": "storage",     "stock": 40,  "description": "Up to 1,050 MB/s over USB-C." },
+    { "id": "p-14", "name": "64 GB Pen Drive",             "price": 549,   "category": "storage",     "stock": 150, "description": "USB 3.2, metal keyring body." },
+    { "id": "p-15", "name": "Wi-Fi 6 Router",              "price": 5299,  "category": "networking",  "stock": 25,  "description": "Dual band, covers a three-bedroom flat." },
+    { "id": "p-16", "name": "Ethernet Cable 5 m",          "price": 349,   "category": "networking",  "stock": 200, "description": "Cat 6, snag-proof connectors." },
+    { "id": "p-17", "name": "Game Controller",             "price": 3999,  "category": "gaming",      "stock": 30,  "description": "Wireless, works with PC and phones." },
+    { "id": "p-18", "name": "Gaming Mouse Pad XL",         "price": 899,   "category": "gaming",      "stock": 80,  "description": "90 x 40 cm, stitched edges." },
+    { "id": "p-19", "name": "20,000 mAh Power Bank",       "price": 1999,  "category": "power",       "stock": 70,  "description": "22.5 W fast charging, charges two devices at once." },
+    { "id": "p-20", "name": "65 W GaN Charger",            "price": 2299,  "category": "power",       "stock": 0,   "description": "Charges a laptop and a phone together. Sold out: shows how the shop handles it." },
+    { "id": "p-21", "name": "Fitness Band",                "price": 2499,  "category": "wearables",   "stock": 45,  "description": "Steps, heart rate and SpO2, 14-day battery." },
+    { "id": "p-22", "name": "Tablet Sleeve",               "price": 699,   "category": "bags",        "stock": 90,  "description": "Padded felt sleeve for 11-inch tablets." },
+    { "id": "p-23", "name": "Smart LED Bulb",              "price": 649,   "category": "electronics", "stock": 120, "description": "16 million colours, voice-assistant ready." },
+    { "id": "p-24", "name": "Desk Lamp",                   "price": 1499,  "category": "electronics", "stock": 8,   "description": "Dimmable, warm-to-cool light, USB charging port." }
+  ]
+}

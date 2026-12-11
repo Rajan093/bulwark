@@ -25,6 +25,8 @@ public class RefundPolicy {
     private final PolicyConfig cfg;
     public RefundPolicy(PolicyConfig cfg) { this.cfg = cfg; }
 
+    public int windowDays() { return cfg.refundWindowDays(); }
+
     public Decision checkCancel(OrderInfo o) {
         if ("CANCELLED".equals(o.status())) return Decision.deny("ALREADY_CANCELLED", "this order is already cancelled");
         if (!"CONFIRMED".equals(o.status()))

@@ -103,6 +103,11 @@ public class InventoryService {
                     productId, available);
     }
 
+    /** Every product's available count, for the shop window. Units held by unfinished orders are already subtracted. */
+    public List<Map<String, Object>> allStock() {
+        return jdbc.queryForList("SELECT product_id AS \"productId\", available FROM stock ORDER BY product_id");
+    }
+
     public int getStock(String productId) {
         List<Integer> r = jdbc.queryForList("SELECT available FROM stock WHERE product_id = ?", Integer.class, productId);
         if (r.isEmpty()) throw new NotFoundException("unknown product " + productId);

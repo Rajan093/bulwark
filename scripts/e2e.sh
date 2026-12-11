@@ -44,6 +44,20 @@ A=(-H "Authorization: Bearer $ALICE"); B=(-H "Authorization: Bearer $BOB"); AD=(
 chaos '{"latencyMs":5}'          # perfect bank
 ./scripts/seed-demo.sh >/dev/null
 
+echo "== 0. catalogue (seed/catalogue.json) and the public stock window"
+call GET /api/products
+check "catalogue loaded from the seed file (at least 24 products)" True "$(j "len(d) >= 24")"
+check "products in natural order (p-2 before p-10)" True "$(j "[p['id'] for p in d].index('p-2') < [p['id'] for p in d].index('p-10')")"
+call GET /api/stock
+check "stock list is public: GET with no token -> 200" 200 "$CODE"
+check "...and shows what Inventory holds (p-5 = 5)" 5 "$(j "{s['productId']: s['available'] for s in d}['p-5']")"
+call PUT /api/stock '{"available":999}' "${A[@]}"
+check "stock cannot be written through the gateway, even logged in -> 404" 404 "$CODE"
+call PUT /api/admin/products/p-1 '{"name":"Hacked","price":1,"category":"x"}' "${A[@]}"
+check "a customer cannot change a product -> 403" 403 "$CODE"
+call PUT /api/admin/products/p-1 '{"name":"Wireless Mouse","price":-5,"category":"accessories"}' "${AD[@]}"
+check "admin product updates are validated (negative price) -> 400" 400 "$CODE"
+
 echo "== 1. happy path"
 S0=$(stock p-1)
 call POST /api/orders '{"items":[{"productId":"p-1","quantity":2}]}' "${A[@]}" -H "Idempotency-Key: e2e-key-$RUN"
@@ -124,10 +138,12 @@ refunded() { curl -s "$PAY/payments/$1" | python3 -c 'import sys,json;print(json
 AO=$(place_p "$ALICE" p-8); BO=$(place_p "$BOB" p-8)
 say "Please cancel $AO"
 check "agent: Alice asks to cancel her order -> ALLOW" ALLOW "$(j "d['steps'][0]['decision']")"
+check "agent trace: the step says which guard ruled (OK) and which model turn asked" "OK 1" "$(j "d['steps'][0]['code'] + ' ' + str(d['steps'][0]['round'])")"
 check "agent: ...and the order really is CANCELLED" CANCELLED "$(call GET /api/orders/$AO '' "${A[@]}"; j "d['status']")"
 CONV=$(call POST /api/agent/chat '{"message":"hello"}' "${A[@]}"; j "d['conversationId']")
 say "Cancel order $BO"
 check "agent: Alice asks to cancel BOB's order -> DENY" DENY "$(j "d['steps'][0]['decision']")"
+check "agent trace: refused by the ownership guard (NOT_FOUND), with no data about Bob's order" "NOT_FOUND None" "$(j "d['steps'][0]['code'] + ' ' + str(d['steps'][0]['data'])")"
 check "agent: ...and Bob's order is untouched" CONFIRMED "$(call GET /api/orders/$BO '' "${B[@]}"; j "d['status']")"
 sleep 0.6; call POST /api/agent/chat '{"message":"x"}' -H "Authorization: Bearer garbage"
 check "agent: bad token -> 401" 401 "$CODE"

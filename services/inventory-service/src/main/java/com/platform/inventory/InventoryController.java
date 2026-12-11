@@ -47,6 +47,10 @@ public class InventoryController {
         return Map.of("productId", productId, "available", req.available());
     }
 
+    /** Read-only list; the gateway exposes exactly this (GET /api/stock) and nothing else from this service. */
+    @GetMapping("/stock")
+    public List<Map<String, Object>> allStock() { return service.allStock(); }
+
     @GetMapping("/stock/{productId}")
     public Map<String, Object> getStock(@PathVariable String productId) {
         return Map.of("productId", productId, "available", service.getStock(productId));

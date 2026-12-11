@@ -65,6 +65,7 @@ services:
       REDIS_HOST: redis
       AUTH_URL: http://auth-service:8090
       ORDER_URL: http://order-service:8080
+      INVENTORY_URL: http://inventory-service:8081   # only GET /api/stock is routed there
       AGENT_URL: http://support-agent-service:8085
       JWKS_URI: http://auth-service:8090/.well-known/jwks.json
       AUTH_ISSUER: http://auth-service:8090
@@ -80,7 +81,7 @@ services:
       INVENTORY_STRATEGY: ${INVENTORY_STRATEGY:-atomic}   # atomic | optimistic (compare under load)
       DB_URL: jdbc:postgresql://postgres:5432/inventory
     depends_on: { postgres: { condition: service_healthy } }
-    ports: ["8081:8081"]       # dev only: seeding stock. Not routed through the gateway.
+    ports: ["8081:8081"]       # dev only: seeding stock. Only the read-only stock list is routed through the gateway.
     deploy: { resources: { limits: { memory: 384m } } }
 
   payment-service:

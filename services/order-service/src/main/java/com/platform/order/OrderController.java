@@ -76,8 +76,28 @@ public class OrderController {
     }
 
     // ---- public catalog (read-only) ----
+    /** Shortest id first, then alphabetical: p-2 comes before p-10 (plain ORDER BY id would put p-10 first). */
     @GetMapping("/products")
-    public List<Map<String, Object>> products() { return jdbc.queryForList("SELECT id, name, price, category FROM product ORDER BY id"); }
+    public List<Map<String, Object>> products() {
+        return jdbc.queryForList("SELECT id, name, price, category, description FROM product ORDER BY length(id), id");
+    }
+
+    // ---- admin: catalogue upkeep (used by scripts/seed-demo.sh) ----
+    public record ProductRequest(@NotBlank @Size(max = 200) String name,
+                                 @NotNull @DecimalMin("0.01") @DecimalMax("10000000") BigDecimal price,
+                                 @NotBlank @Size(max = 64) @Pattern(regexp = "[a-z0-9-]+") String category,
+                                 @Size(max = 500) String description) {}
+
+    /** Create or update one product. Orders already placed keep the price they were charged (order_item.unit_price). */
+    @PutMapping("/admin/products/{id}")
+    public Map<String, Object> upsertProduct(@PathVariable String id, @Valid @RequestBody ProductRequest req) {
+        if (!id.matches("[A-Za-z0-9-]{1,64}")) throw new BadRequestException("product id: letters, digits and '-' only, at most 64");
+        jdbc.update("INSERT INTO product (id, name, price, category, description) VALUES (?, ?, ?, ?, ?) " +
+                    "ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, price = EXCLUDED.price, " +
+                    "category = EXCLUDED.category, description = EXCLUDED.description",
+                    id, req.name().strip(), req.price(), req.category(), req.description() == null ? null : req.description().strip());
+        return jdbc.queryForMap("SELECT id, name, price, category, description FROM product WHERE id = ?", id);
+    }
 
     // ---- admin: stand-ins for the warehouse and the carrier ----
     @PostMapping("/admin/orders/{id}/ship")
@@ -98,7 +118,10 @@ public class OrderController {
     @ExceptionHandler(ServiceUnavailableException.class)
     public ResponseEntity<Map<String, String>> unavailable(ServiceUnavailableException e) { return err(503, "SERVICE_UNAVAILABLE", e.getMessage()); }
     @ExceptionHandler(MethodArgumentNotValidException.class)
-    public ResponseEntity<Map<String, String>> invalid(MethodArgumentNotValidException e) { return err(400, "INVALID_REQUEST", "check items (productId, quantity >= 1)"); }
+    public ResponseEntity<Map<String, String>> invalid(MethodArgumentNotValidException e) {
+        var f = e.getBindingResult().getFieldError();
+        return err(400, "INVALID_REQUEST", f == null ? "invalid request" : f.getField() + ": " + f.getDefaultMessage());
+    }
 
     private static ResponseEntity<Map<String, String>> err(int status, String code, String msg) {
         return ResponseEntity.status(status).body(Map.of("error", code, "message", msg));

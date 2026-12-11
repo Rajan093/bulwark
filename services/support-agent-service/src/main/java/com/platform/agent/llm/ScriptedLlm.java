@@ -59,6 +59,7 @@ public class ScriptedLlm implements LlmClient {
 
     private LlmReply nextMove(String text, List<ChatMessage> turn) {
         ChatMessage last = turn.get(turn.size() - 1);
+        for (ChatMessage m : turn) if ("tool".equals(m.role())) last = m;      // the latest tool RESULT, not a system note that may follow it
         JsonNode r = parse(last.content());
         String result = r.path("result").asText(), message = r.path("message").asText("");
         String t = text.toLowerCase();

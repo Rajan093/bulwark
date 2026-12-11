@@ -6,7 +6,7 @@ How to see every important behaviour with your own eyes: rate limits, double-cha
 
 ```bash
 docker compose up -d --build        # first time: several minutes
-./scripts/seed-demo.sh              # put stock in Inventory
+./scripts/seed-demo.sh              # load the catalogue and stock from seed/catalogue.json
 open http://localhost:8088          # the demo console (or just paste it in a browser)
 ```
 
@@ -36,7 +36,9 @@ Demo accounts, password `password123` for all: `alice@shop.test`, `bob@shop.test
 
 ## 1. The console
 
-http://localhost:8088. Log in as Alice and try: order a product, click **Details** on the order (it shows the saga steps), cancel it. The **Pretend bank** buttons make cards fail. The **Support agent** tab is a chat box: under each reply, chips show which tools the model asked for and whether the code allowed them. **Admin** (log in as admin) has the refund approval queue. **Try the limits** has the rate-limit buttons below.
+http://localhost:8088. Log in as Alice and try: add products to the cart and place an order, click **Details** on the order (it shows the saga steps), cancel it. Payment is simulated: there is no card form, and the payment service talks to a built-in pretend bank. The **Demo lab** tab has the pretend-bank switch (make cards fail) and the rate-limit buttons below. The **Support agent** tab has the chat on the left and, on the right, **Behind the scenes**: for each reply, every tool call the model proposed, its arguments, which guard ruled on it (`OK`, `NOT_FOUND`, `NEEDS_APPROVAL`...), what was handed back to the model, and timings. **Admin** (log in as admin) has the refund approval queue.
+
+**Adding products:** edit `seed/catalogue.json` (name, price, category, description, stock) and run `./scripts/seed-demo.sh` again. It updates in place and resets stock to the file's numbers.
 
 ## 2. Rate limits
 
@@ -181,7 +183,7 @@ Grafana at http://localhost:3000 (dashboard "Order platform: overview"). Open it
 
 | Command | What it proves | Time |
 |---|---|---|
-| `./scripts/e2e.sh` | 62 checks through the gateway: orders, ownership, refunds, saga failure paths, Kafka, the agent, killing Payment and Order | ~4 min |
+| `./scripts/e2e.sh` | 71 checks through the gateway: orders, ownership, refunds, saga failure paths, Kafka, the agent, killing Payment and Order | ~4 min |
 | `./scripts/chaos-suite.sh 6 1` | random service kills under load, with the invariants checked from the databases afterwards | ~10 min |
 | `./scripts/run-load-test.sh atomic 80 30 healthy` | latency and throughput, then the same invariant checks | ~1 min |
 | `./scripts/run-gateway-test.sh` | what the gateway costs and that the per-user limit isolates users | ~1.5 min |

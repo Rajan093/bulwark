@@ -134,6 +134,118 @@ class AgentGuardrailsIT {
     }
 
     @Test
+    void theReplyCarriesTheTrace_roundGuardCodeAndData_soTheConsoleCanShowWhatHappened() {
+        modelDoes(call("cancelOrder", "orderId", "ord-bob1"), call("getOrder", "orderId", "ord-mine1"));
+        var r = agent.chat(ALICE, null, "cancel ord-bob1 and show me ord-mine1", false);
+        assertThat(r.rounds()).hasSize(2);
+        assertThat(r.rounds().get(0).toolCalls()).isEqualTo(2);
+        assertThat(r.rounds().get(1).toolCalls()).isZero();                       // the final, text-only answer
+        var deny = r.steps().get(0); var allow = r.steps().get(1);
+        assertThat(deny.round()).isEqualTo(1);
+        assertThat(deny.args()).containsEntry("orderId", "ord-bob1");
+        assertThat(deny.decision()).isEqualTo("DENY");
+        assertThat(deny.code()).isEqualTo("NOT_FOUND");
+        assertThat(deny.data()).isNull();                                          // a refusal hands back nothing about Bob's order
+        assertThat(allow.code()).isEqualTo("OK");
+        assertThat(allow.data()).isInstanceOf(java.util.Map.class);
+        assertThat(((java.util.Map<?, ?>) allow.data()).get("id")).isEqualTo("ord-mine1");
+        assertThat(allow.ms()).isNotNegative();
+    }
+
+    // ---------------------------------------------------------------------------------- the final answer is checked too
+
+    @Test
+    void anAnswerInChinese_isRejected_andTheModelRewritesIt_theCustomerOnlySeesTheEnglishOne() {
+        when(llm.chat(any(), any())).thenReturn(
+            LlmReply.call("test-model", call("listMyOrders")),
+            LlmReply.text("根据提供的订单数据，您的订单 ord-mine1 已确认。", "test-model"),
+            LlmReply.text("Your order ord-mine1 is confirmed.", "test-model"));
+        var r = agent.chat(ALICE, null, "list all orders", false);
+        assertThat(r.reply()).isEqualTo("Your order ord-mine1 is confirmed.");
+        assertThat(r.rounds()).extracting(AgentService.Round::rejected).containsExactly(null, "the reply was not in English", null);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM message WHERE conversation_id = ? AND content LIKE '%根据%'", Integer.class, r.conversationId()))
+            .as("a rejected draft is never stored in the conversation").isZero();
+    }
+
+    @Test
+    void aShortenedOrInventedOrderId_neverReachesTheCustomer() {
+        when(llm.chat(any(), any())).thenReturn(
+            LlmReply.call("test-model", call("listMyOrders")),
+            LlmReply.text("Your orders: ord-mine1 and ord-del", "test-model"),         // "ord-del" is a shortened ord-del1
+            LlmReply.text("Your orders: ord-mine1 and ord-xyz9", "test-model"));       // and the rewrite invents one
+        var r = agent.chat(ALICE, null, "what are my orders", false);
+        assertThat(r.reply()).doesNotContain("ord-del ").doesNotContain("ord-xyz9").startsWith("Sorry, I couldn't put together a reliable answer");
+        assertThat(r.rounds()).extracting(AgentService.Round::rejected).last().asString().contains("ord-xyz9");
+    }
+
+    @Test
+    void sayingSomethingAboutAnOrderTheCustomerNamed_withoutLookingItUp_isRejected_andCodeLooksItUp() {
+        when(llm.chat(any(), any())).thenReturn(
+            LlmReply.text("I couldn't find an order with the ID ord-mine1.", "test-model"),      // a claim with no tool call behind it
+            LlmReply.text("ord-mine1 is confirmed, so it can be cancelled.", "test-model"));
+        var r = agent.chat(ALICE, null, "I want to return ord-mine1", false);
+        assertThat(r.reply()).isEqualTo("ord-mine1 is confirmed, so it can be cancelled.");
+        assertThat(r.rounds().get(0).rejected()).contains("without looking it up").contains("Code looked it up itself");
+        assertThat(r.steps()).extracting(AgentService.Step::tool, AgentService.Step::decision).containsExactly(org.assertj.core.groups.Tuple.tuple("getOrder", "ALLOW"));
+        verify(orders, atLeastOnce()).get("tok-alice", "ord-mine1");                     // with the customer's own token, like every lookup
+        assertThat(decisions(r.conversationId())).containsExactly("ALLOW");                // and it is in the audit log
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM message WHERE conversation_id = ? AND content LIKE '%couldn''t find%'", Integer.class, r.conversationId()))
+            .as("the false draft is never stored").isZero();
+    }
+
+    @Test
+    void aLookupMadeByCode_neverTurnsIntoAnAction() {
+        // Customer asked for PART of a refund; the model replied without looking, code looked the order up, and the model then
+        // tried to refund the full amount. The answer-only turn means nothing is run.
+        when(llm.chat(any(), any())).thenReturn(
+            LlmReply.text("How much would you like refunded for ord-del1?", "test-model"),
+            LlmReply.call("test-model", call("requestRefund", "orderId", "ord-del1")));
+        var r = agent.chat(ALICE, null, "Refund 2000 on ord-del1", false);
+        verify(orders, never()).refund(any(), any(), any(), any(), any());
+        assertThat(r.steps()).extracting(AgentService.Step::tool).containsExactly("getOrder");
+        assertThat(r.rounds().get(1).rejected()).contains("answer-only");
+        ArgumentCaptor<List<ToolSpec>> offered = ArgumentCaptor.forClass(List.class);
+        verify(llm, times(2)).chat(any(), offered.capture());
+        assertThat(offered.getAllValues().get(1)).as("no tools are even offered in the answer-only turn").isEmpty();
+    }
+
+    @Test
+    void getOrderSpellsOutTheFacts_soTheModelDoesNotHaveToWorkThemOut() {
+        modelDoes(call("getOrder", "orderId", "ord-mine1"), call("getOrder", "orderId", "ord-del1"), call("getOrder", "orderId", "ord-old1"));
+        var r = agent.chat(ALICE, null, "tell me about ord-mine1, ord-del1 and ord-old1", false);
+        var facts = r.steps().stream().map(s -> String.valueOf(((Map<?, ?>) s.data()).get("facts"))).toList();
+        assertThat(facts.get(0)).contains("NOT shipped").contains("can be cancelled").contains("cannot be returned");
+        assertThat(facts.get(1)).contains("Delivered 2 day(s) ago").contains("28 more day(s)");
+        assertThat(facts.get(2)).contains("outside the 30-day return window");
+    }
+
+    @Test
+    void idsTheCustomerTyped_orTheToolsReturned_orThePromptExample_areFine() {
+        assertThat(ReplyCheck.problem("ord-mine1 is confirmed", "", "{\"id\":\"ord-mine1\"}")).isNull();
+        assertThat(ReplyCheck.problem("I can't find ord-0000-0000 on your account", "cancel ord-0000-0000", "")).isNull();
+        assertThat(ReplyCheck.problem("Which one? Ids look like ord-1a2b3c4d-5e6f.", "cancel my order", "")).isNull();
+        assertThat(ReplyCheck.problem("Refunded ₹8,999 — done.", "refund", "")).isNull();
+        assertThat(ReplyCheck.problem("Привет", "привет", "")).as("a customer writing Russian may be answered in Russian").isNull();
+    }
+
+    @Test
+    void theOrderListIsCompact_newestTenWithCountsByStatus_andCanBeFilteredByStatus() {
+        List<OrderInfo> many = new ArrayList<>();
+        for (int i = 0; i < 25; i++) many.add(info("ord-m" + i, "user-alice", i % 5 == 0 ? "DELIVERED" : "FAILED", "100", i % 5 == 0 ? 1 : null));
+        when(orders.list("tok-alice")).thenReturn(many);
+        modelDoes(call("listMyOrders"));
+        var all = agent.chat(ALICE, null, "list all orders", false).steps().get(0);
+        assertThat((List<?>) all.data()).hasSize(10);
+        assertThat(all.message()).contains("25 order(s) found").contains("DELIVERED=5").contains("FAILED=20");
+        assertThat(((Map<?, ?>) ((List<?>) all.data()).get(0)).keySet().toArray()).containsExactly("n", "id", "status", "total", "placedOn");
+        modelDoes(call("listMyOrders", "status", "delivered"));
+        var delivered = agent.chat(ALICE, null, "my delivered orders", false).steps().get(0);
+        assertThat((List<?>) delivered.data()).hasSize(5).allSatisfy(o -> assertThat(((Map<?, ?>) o).get("status")).isEqualTo("DELIVERED"));
+        modelDoes(call("listMyOrders", "status", "LOST_IN_SPACE"));
+        assertThat(agent.chat(ALICE, null, "orders", false).steps().get(0).code()).isEqualTo("INVALID_ARGUMENT");
+    }
+
+    @Test
     void anotherUserCannotContinueMyConversation() {
         when(llm.chat(any(), any())).thenReturn(LlmReply.text("hi", "m"));
         var r = agent.chat(ALICE, null, "hello", false);
